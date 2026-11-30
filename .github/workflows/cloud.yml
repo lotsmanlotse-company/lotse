@@ -16,8 +16,8 @@ jobs:
       run:
         working-directory: cloud
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -41,8 +41,8 @@ jobs:
       DB_CLIENT_ID: ${{ secrets.DB_CLIENT_ID }}
       DB_API_KEY: ${{ secrets.DB_API_KEY }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -129,4 +129,10 @@ jobs:
             {"command":"watching","description":"За чем я слежу"},
             {"command":"stop","description":"Перестать следить"}]}' > /dev/null
           curl -s "$api/getWebhookInfo" | python3 -c 'import sys,json; r=json.load(sys.stdin)["result"]; print("webhook:", r.get("url"), "| pending:", r.get("pending_update_count"), "| last error:", r.get("last_error_message","none"))'
-          curl -s -o /dev/null -w "health: %{http_code}\n" "$URL/"
+          # A new workers.dev name needs a few minutes for its TLS certificate; Telegram retries meanwhile.
+          for i in $(seq 1 10); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "$URL/" || true)
+            echo "health: $code"
+            [ "$code" = "200" ] && break
+            sleep 30
+          done
