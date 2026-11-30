@@ -1,0 +1,43 @@
+{
+  "_comment": "Real Transitous /api/v6/plan answer (Leipzig Hbf → Connewitzer Kreuz, 30.11.2026), trimmed. Tram 11 runs 1 min late.",
+  "itineraries": [
+    {
+      "duration": 1260,
+      "startTime": "2026-11-30T20:04:00Z",
+      "endTime": "2026-11-30T20:25:00Z",
+      "transfers": 0,
+      "legs": [
+        {
+          "mode": "WALK",
+          "from": { "name": "START", "lat": 51.3458, "lon": 12.3822 },
+          "to": { "name": "Leipzig, Hauptbahnhof (Tram/Bus)", "stopId": "de-DELFI_de:14713:13000::02", "lat": 51.3437, "lon": 12.380932 },
+          "duration": 300, "startTime": "2026-11-30T20:04:00Z", "endTime": "2026-11-30T20:09:00Z",
+          "scheduledStartTime": "2026-11-30T20:04:00Z", "scheduledEndTime": "2026-11-30T20:09:00Z",
+          "realTime": false, "distance": 332
+        },
+        {
+          "mode": "TRAM",
+          "from": { "name": "Leipzig, Hauptbahnhof (Tram/Bus)", "stopId": "de-DELFI_de:14713:13000::02", "lat": 51.3437, "lon": 12.380932, "departure": "2026-11-30T20:09:00Z", "scheduledDeparture": "2026-11-30T20:08:00Z", "cancelled": false },
+          "to": { "name": "Leipzig, Connewitzer Kreuz", "stopId": "de-DELFI_de:14713:13007::02", "lat": 51.310936, "lon": 12.373191, "arrival": "2026-11-30T20:22:00Z", "scheduledArrival": "2026-11-30T20:21:00Z", "description": "Steig 02", "cancelled": false },
+          "duration": 780, "startTime": "2026-11-30T20:09:00Z", "endTime": "2026-11-30T20:22:00Z",
+          "scheduledStartTime": "2026-11-30T20:08:00Z", "scheduledEndTime": "2026-11-30T20:21:00Z",
+          "realTime": true, "headsign": "Markkleeberg-Ost", "agencyName": "Leipziger Verkehrsbetriebe",
+          "routeShortName": "11", "tripShortName": "04759", "displayName": "11", "cancelled": false,
+          "intermediateStops": [
+            { "name": "Leipzig, Augustusplatz", "lat": 51.339092, "lon": 12.382073 },
+            { "name": "Leipzig, Wilhelm-Leuschner-Platz (Tram/Bus)", "lat": 51.335884, "lon": 12.375581 }
+          ]
+        },
+        {
+          "mode": "WALK",
+          "from": { "name": "Leipzig, Connewitzer Kreuz", "stopId": "de-DELFI_de:14713:13007::02", "lat": 51.310936, "lon": 12.373191 },
+          "to": { "name": "END", "lat": 51.3089, "lon": 12.3732 },
+          "duration": 180, "startTime": "2026-11-30T20:22:00Z", "endTime": "2026-11-30T20:25:00Z",
+          "scheduledStartTime": "2026-11-30T20:22:00Z", "scheduledEndTime": "2026-11-30T20:25:00Z",
+          "realTime": false, "distance": 242
+        }
+      ]
+    }
+  ],
+  "direct": []
+}

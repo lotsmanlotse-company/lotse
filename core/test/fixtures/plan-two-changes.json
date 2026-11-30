@@ -1,0 +1,75 @@
+{
+  "_comment": "Real Transitous /api/v6/plan answer (Leipzig, 30.11.2026), trimmed to the fields Lotse uses.",
+  "itineraries": [
+    {
+      "duration": 5160,
+      "startTime": "2026-11-30T20:14:00Z",
+      "endTime": "2026-11-30T21:40:00Z",
+      "transfers": 2,
+      "legs": [
+        {
+          "mode": "WALK",
+          "from": { "name": "START", "lat": 51.3017, "lon": 12.3048 },
+          "to": { "name": "Leipzig, Wasserturmweg", "stopId": "de-DELFI_de:14713:11404::02", "lat": 51.301224, "lon": 12.313894 },
+          "duration": 480, "startTime": "2026-11-30T20:14:00Z", "endTime": "2026-11-30T20:22:00Z",
+          "scheduledStartTime": "2026-11-30T20:14:00Z", "scheduledEndTime": "2026-11-30T20:22:00Z",
+          "realTime": false, "distance": 680
+        },
+        {
+          "mode": "BUS",
+          "from": { "name": "Leipzig, Wasserturmweg", "stopId": "de-DELFI_de:14713:11404::02", "lat": 51.301224, "lon": 12.313894, "departure": "2026-11-30T20:22:00Z", "scheduledDeparture": "2026-11-30T20:22:00Z", "cancelled": false },
+          "to": { "name": "Leipzig, Schönauer/Ratzelstr.", "stopId": "de-DELFI_de:14713:11121::04", "lat": 51.314503, "lon": 12.301943, "arrival": "2026-11-30T20:27:00Z", "scheduledArrival": "2026-11-30T20:27:00Z", "cancelled": false },
+          "duration": 300, "startTime": "2026-11-30T20:22:00Z", "endTime": "2026-11-30T20:27:00Z",
+          "scheduledStartTime": "2026-11-30T20:22:00Z", "scheduledEndTime": "2026-11-30T20:27:00Z",
+          "realTime": true, "headsign": "(+) Bus> Markranstädt", "agencyName": "Leipziger Verkehrsbetriebe",
+          "routeShortName": "65", "tripShortName": "01181", "displayName": "65", "cancelled": false,
+          "intermediateStops": [{ "name": "Leipzig, Weidenweg", "lat": 51.30408, "lon": 12.314223 }]
+        },
+        {
+          "mode": "WALK",
+          "from": { "name": "Leipzig, Schönauer/Ratzelstr.", "stopId": "de-DELFI_de:14713:11121::04", "lat": 51.314503, "lon": 12.301943 },
+          "to": { "name": "Leipzig, Schönauer/Ratzelstr.", "stopId": "de-DELFI_de:14713:11121::01", "lat": 51.314285, "lon": 12.302681 },
+          "duration": 300, "startTime": "2026-11-30T20:27:00Z", "endTime": "2026-11-30T20:32:00Z",
+          "scheduledStartTime": "2026-11-30T20:27:00Z", "scheduledEndTime": "2026-11-30T20:32:00Z",
+          "realTime": false
+        },
+        {
+          "mode": "TRAM",
+          "from": { "name": "Leipzig, Schönauer/Ratzelstr.", "stopId": "de-DELFI_de:14713:11121::01", "lat": 51.314285, "lon": 12.302681, "departure": "2026-11-30T20:38:00Z", "scheduledDeparture": "2026-11-30T20:38:00Z", "cancelled": false },
+          "to": { "name": "Leipzig, Hauptbahnhof (Tram/Bus)", "stopId": "de-DELFI_de:14713:13000::02", "lat": 51.3437, "lon": 12.380932, "arrival": "2026-11-30T21:03:00Z", "scheduledArrival": "2026-11-30T21:03:00Z", "cancelled": false },
+          "duration": 1500, "startTime": "2026-11-30T20:38:00Z", "endTime": "2026-11-30T21:03:00Z",
+          "scheduledStartTime": "2026-11-30T20:38:00Z", "scheduledEndTime": "2026-11-30T21:03:00Z",
+          "realTime": true, "headsign": "Mockau, Post", "agencyName": "Leipziger Verkehrsbetriebe",
+          "routeShortName": "1", "tripShortName": "00440", "displayName": "1", "cancelled": false,
+          "intermediateStops": [{ "name": "Leipzig, Herrmann-Meyer-Str.", "lat": 51.31517, "lon": 12.308697 }]
+        },
+        {
+          "mode": "WALK",
+          "from": { "name": "Leipzig, Hauptbahnhof (Tram/Bus)", "stopId": "de-DELFI_de:14713:13000::02", "lat": 51.3437, "lon": 12.380932 },
+          "to": { "name": "Leipzig, Hauptbahnhof (Tram/Bus)", "stopId": "de-DELFI_de:14713:13000::01", "lat": 51.34428, "lon": 12.37984 },
+          "duration": 300, "startTime": "2026-11-30T21:03:00Z", "endTime": "2026-11-30T21:08:00Z",
+          "scheduledStartTime": "2026-11-30T21:03:00Z", "scheduledEndTime": "2026-11-30T21:08:00Z",
+          "realTime": false
+        },
+        {
+          "mode": "TRAM",
+          "from": { "name": "Leipzig, Hauptbahnhof (Tram/Bus)", "stopId": "de-DELFI_de:14713:13000::01", "lat": 51.34428, "lon": 12.37984, "departure": "2026-11-30T21:17:00Z", "scheduledDeparture": "2026-11-30T21:17:00Z", "cancelled": false },
+          "to": { "name": "Leipzig, Messegelände", "stopId": "de-DELFI_de:14713:10818::01", "lat": 51.397, "lon": 12.39518, "arrival": "2026-11-30T21:36:00Z", "scheduledArrival": "2026-11-30T21:36:00Z", "cancelled": false },
+          "duration": 1140, "startTime": "2026-11-30T21:17:00Z", "endTime": "2026-11-30T21:36:00Z",
+          "scheduledStartTime": "2026-11-30T21:17:00Z", "scheduledEndTime": "2026-11-30T21:36:00Z",
+          "realTime": true, "headsign": "Messegelände", "agencyName": "Leipziger Verkehrsbetriebe",
+          "routeShortName": "16", "tripShortName": "06965", "displayName": "16", "cancelled": false,
+          "intermediateStops": [{ "name": "Leipzig, Wilhelm-Liebknecht-Platz", "lat": 51.350094, "lon": 12.376744 }]
+        },
+        {
+          "mode": "WALK",
+          "from": { "name": "Leipzig, Messegelände", "stopId": "de-DELFI_de:14713:10818::01", "lat": 51.397, "lon": 12.39518 },
+          "to": { "name": "END", "lat": 51.3967, "lon": 12.3995 },
+          "duration": 240, "startTime": "2026-11-30T21:36:00Z", "endTime": "2026-11-30T21:40:00Z",
+          "scheduledStartTime": "2026-11-30T21:36:00Z", "scheduledEndTime": "2026-11-30T21:40:00Z",
+          "realTime": false, "distance": 337
+        }
+      ]
+    }
+  ]
+}

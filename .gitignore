@@ -1,0 +1,13 @@
+node_modules/
+core/server/
+core/dist/
+*.mcpb
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db
+# Personal data never goes into the repo
+profile.json
+*.sqlite
+*.db

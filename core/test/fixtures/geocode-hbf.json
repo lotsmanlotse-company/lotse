@@ -1,0 +1,7 @@
+[
+  { "type": "STOP", "name": "Leipzig Hbf", "id": "at-Railway-Current-Reference-Data-2026_de:14713:8010205:4:13", "lat": 51.345795, "lon": 12.38218, "country": "DE", "zip": "04109",
+    "areas": [{ "name": "Deutschland", "adminLevel": 2 }, { "name": "Sachsen", "adminLevel": 4 }, { "name": "Leipzig", "adminLevel": 6, "default": true }],
+    "modes": ["HIGHSPEED_RAIL", "LONG_DISTANCE", "REGIONAL_RAIL", "SUBURBAN", "TRAM", "BUS"] },
+  { "type": "STOP", "name": "Leipzig, Hauptbahnhof/Westseite", "id": "de-DELFI_de:14713:12995::01", "lat": 51.34496, "lon": 12.378674,
+    "areas": [{ "name": "Leipzig", "adminLevel": 6, "default": true }], "modes": ["TRAM"] }
+]

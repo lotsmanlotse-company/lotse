@@ -1,0 +1,117 @@
+{
+  "manifest_version": "0.3",
+  "name": "lotse",
+  "display_name": "Lotse",
+  "version": "0.1.0",
+  "description": "Маршруты, табло и лифты по Германии в реальном времени (пилот: Лейпциг).",
+  "long_description": "Lotse Core — локальный MCP-сервер. Строит маршруты общественным транспортом с учётом вашей скорости ходьбы и запаса на пересадках (Transitous), показывает табло любой остановки, официальное табло поездов DB с путями и отменами (OpenBoards) и состояние лифтов на вокзалах (FaSta). Ключи хранятся в настройках Claude Desktop и не покидают ваш компьютер, кроме запросов к самим API DB.",
+  "author": {
+    "name": "Lotse Company",
+    "url": "https://github.com/lotsmanlotse-company"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lotsmanlotse-company/lotse.git"
+  },
+  "homepage": "https://github.com/lotsmanlotse-company/lotse",
+  "support": "https://github.com/lotsmanlotse-company/lotse/issues",
+  "icon": "icon.png",
+  "license": "MIT",
+  "keywords": [
+    "transit",
+    "Leipzig",
+    "Deutsche Bahn",
+    "MOTIS",
+    "Transitous"
+  ],
+  "privacy_policies": [
+    "https://transitous.org/privacy/",
+    "https://developers.deutschebahn.com/db-api-marketplace/apis/privacypolicy"
+  ],
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/index.mjs"
+      ],
+      "env": {
+        "LOTSE_DB_CLIENT_ID": "${user_config.db_client_id}",
+        "LOTSE_DB_API_KEY": "${user_config.db_api_key}",
+        "LOTSE_WALKING_SPEED_KMH": "${user_config.walking_speed_kmh}",
+        "LOTSE_TRANSFER_BUFFER_MIN": "${user_config.transfer_buffer_min}"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "plan_trip",
+      "description": "Маршрут с реальным временем, опозданиями и запасом на пересадках"
+    },
+    {
+      "name": "departures",
+      "description": "Ближайшие отправления с любой остановки"
+    },
+    {
+      "name": "station_board",
+      "description": "Табло поездов DB: пути, смена пути, отмены, сбои"
+    },
+    {
+      "name": "elevators",
+      "description": "Лифты и эскалаторы на вокзалах DB"
+    },
+    {
+      "name": "find_place",
+      "description": "Поиск адресов, остановок и вокзалов"
+    },
+    {
+      "name": "lotse_about",
+      "description": "Версия, настройки и источники данных"
+    }
+  ],
+  "user_config": {
+    "db_client_id": {
+      "type": "string",
+      "title": "DB API: Client ID",
+      "description": "Client ID приложения «Lotse» из DB API Marketplace (Anwendungen → Lotse).",
+      "sensitive": true,
+      "required": false
+    },
+    "db_api_key": {
+      "type": "string",
+      "title": "DB API: API Key (Client Secret)",
+      "description": "Секретный ключ приложения «Lotse». Хранится в защищённом хранилище Windows.",
+      "sensitive": true,
+      "required": false
+    },
+    "walking_speed_kmh": {
+      "type": "number",
+      "title": "Скорость ходьбы, км/ч",
+      "description": "Ваш обычный шаг. Средний — около 5 км/ч, быстрый — 6.",
+      "default": 5,
+      "min": 2,
+      "max": 9,
+      "required": false
+    },
+    "transfer_buffer_min": {
+      "type": "number",
+      "title": "Запас на пересадку, мин",
+      "description": "Сколько минут добавлять к каждой пересадке сверх нормы.",
+      "default": 0,
+      "min": 0,
+      "max": 15,
+      "required": false
+    }
+  },
+  "compatibility": {
+    "platforms": [
+      "win32",
+      "darwin",
+      "linux"
+    ],
+    "runtimes": {
+      "node": ">=18.0.0"
+    }
+  }
+}

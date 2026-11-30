@@ -1,0 +1,20 @@
+{
+  "_comment": "Real Transitous /api/v6/stoptimes answer (Leipzig Hbf, 30.11.2026), trimmed to 3 entries.",
+  "stopTimes": [
+    {
+      "place": { "name": "Leipzig Hbf", "stopId": "de-DELFI_de:14713:8098205", "lat": 51.345695, "lon": 12.380428, "arrival": "2026-11-30T19:57:00Z", "departure": "2026-11-30T19:59:00Z", "scheduledArrival": "2026-11-30T19:57:00Z", "scheduledDeparture": "2026-11-30T19:58:00Z", "cancelled": false },
+      "mode": "SUBURBAN", "realTime": true, "headsign": "Gößnitz", "agencyName": "DB Regio AG Südost",
+      "routeShortName": "S5X", "tripShortName": "037535", "displayName": "S5X", "cancelled": false, "tripCancelled": false
+    },
+    {
+      "place": { "name": "Leipzig, Hauptbahnhof (Tram/Bus)", "stopId": "de-DELFI_de:14713:13000", "lat": 51.34396, "lon": 12.38033, "departure": "2026-11-30T20:00:00Z", "scheduledDeparture": "2026-11-30T20:00:00Z", "cancelled": false },
+      "mode": "BUS", "realTime": true, "headsign": "Paunsdorf, Strbf. über Engelsdorf", "agencyName": "Leipziger Verkehrsbetriebe",
+      "routeShortName": "72", "tripShortName": "02255", "displayName": "72", "cancelled": false, "tripCancelled": false
+    },
+    {
+      "place": { "name": "Leipzig, Hauptbahnhof (Tram/Bus)", "stopId": "de-DELFI_de:14713:13000::02", "lat": 51.3437, "lon": 12.380932, "arrival": "2026-11-30T20:00:00Z", "departure": "2026-11-30T20:00:00Z", "scheduledArrival": "2026-11-30T20:00:00Z", "scheduledDeparture": "2026-11-30T20:00:00Z", "cancelled": false },
+      "mode": "TRAM", "realTime": true, "headsign": "Dölitz", "agencyName": "Leipziger Verkehrsbetriebe",
+      "routeShortName": "11", "tripShortName": "04761", "displayName": "11", "cancelled": false, "tripCancelled": false
+    }
+  ]
+}
