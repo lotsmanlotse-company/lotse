@@ -23,17 +23,28 @@ export type Intent =
   | { kind: "export" }
   | { kind: "unknown"; text: string };
 
-const ROUTE_SEP = /\s*(?:→|->|—|–|\s-\s|\s+до\s+|\s+nach\s+|\s+to\s+)\s*/i;
+// "→" can also be written as "до" or "к": «Hbf до Messe», «Hbf к Messe» (the time «к 9:00» is taken off first).
+const ROUTE_SEP = /\s*(?:→|->|—|–|\s-\s|\s+до\s+|\s+ко?\s+|\s+nach\s+|\s+to\s+)\s*/i;
 const TIME_TAIL = /\s+(?:(в|к|um|at|bis)\s+)?(завтра\s+|morgen\s+)?(\d{1,2})[:.](\d{2})\s*$/i;
 const TOMORROW_TAIL = /\s+(?:завтра|morgen)\s*$/i;
 const DELETE_WORD = /^(?:удалить|убрать|delete|del|rm|-)\s+/i;
 
 /** Everyday words for saved places: "домой" → "дом", "на работу" → "работа". */
 export const PLACE_SYNONYMS: [RegExp, string][] = [
-  [/^(домой|дом|до дома|nach hause|home)$/i, "дом"],
-  [/^(на работу|работа|на работе|zur arbeit|arbeit|work)$/i, "работа"],
-  [/^(в универ|универ|на учёбу|на учебу|в университет|uni)$/i, "универ"],
+  [/^(домой|дом|дома|дому|до дома|из дома|от дома|nach hause|home)$/i, "дом"],
+  [/^(на работу|работа|работы|работе|работу|на работе|до работы|с работы|от работы|zur arbeit|arbeit|work)$/i, "работа"],
+  [/^(в универ|универ|универа|универу|до универа|из универа|на учёбу|на учебу|в университет|uni)$/i, "универ"],
 ];
+
+/** "работе", "дому", "спортзала" → a saved key, tolerating Russian endings (up to 2 letters). */
+export function matchSavedKey(text: string, keys: string[]): string | undefined {
+  const t = canonicalPlaceKey(text);
+  if (keys.includes(t)) return t;
+  return keys.find((k) => {
+    const stem = k.slice(0, Math.max(3, k.length - 1));
+    return t.startsWith(stem) && Math.abs(t.length - k.length) <= 2;
+  });
+}
 
 export function canonicalPlaceKey(s: string): string {
   const t = s.trim().toLowerCase().replace(/ё/g, "е");
@@ -133,7 +144,7 @@ export function parseIntent(raw: string): Intent {
 export const HELP = [
   "<b>Lotse</b> — ваш лоцман по транспорту.",
   "",
-  "<b>Маршрут:</b> <code>Hbf → Connewitzer Kreuz</code>",
+  "<b>Маршрут:</b> <code>Hbf → Connewitzer Kreuz</code> (вместо стрелки можно «до» или «к»: <code>Hbf до Messe</code>, <code>дом до работы</code>)",
   "  с временем: <code>Hbf → Messe в 7:45</code>, к сроку: <code>… к 9:00</code>, на завтра: <code>… завтра в 8:10</code>",
   "<b>Мои места:</b> <code>/place дом Karl-Liebknecht-Str. 12</code> — потом просто <code>домой</code>, <code>на работу к 9:00</code>, <code>работа → дом</code>",
   "  📍 пришлите геопозицию — спрошу, куда ехать. <code>/places</code> — список",

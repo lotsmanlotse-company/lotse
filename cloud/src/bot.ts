@@ -7,7 +7,7 @@ import { HttpError } from "../../core/src/http.js";
 import { resolvePlace, type ResolvedPlace } from "../../core/src/places.js";
 import { berlinDate, clock, parseUserTime } from "../../core/src/time.js";
 import { mapItinerary, mapStopTime, TRANSITOUS_ATTRIBUTION, type MotisItinerary, type Transitous } from "../../core/src/transitous.js";
-import { canonicalPlaceKey, HELP, parseIntent, type Intent } from "./commands.js";
+import { HELP, matchSavedKey, parseIntent, type Intent } from "./commands.js";
 import { formatBoard, formatDepartures, formatLifts, formatRoute, icon, when } from "./format.js";
 import { formatStats, inActiveHours, plural, MAX_TRACKED, nextSample, obsFromStopTimes, SAMPLE_EVERY_MS, toCsv, type Obs, type ObsStore, type TrackedStop } from "./obs.js";
 import { describePatrol, dueRun, nextFire, parsePatrol, type Patrol, type PatrolEnd } from "./patrol.js";
@@ -143,7 +143,9 @@ async function places(d: Deps): Promise<Record<string, SavedPlace>> {
 
 /** Saved place by name ("дом", "работа") or a normal search. */
 async function resolveAny(d: Deps, text: string, opts: { stopsOnly?: boolean } = {}): Promise<ResolvedPlace & { key?: string }> {
-  const saved = (await places(d))[canonicalPlaceKey(text)];
+  const ps = await places(d);
+  const key = matchSavedKey(text, Object.keys(ps));
+  const saved = key ? ps[key] : undefined;
   if (saved && !opts.stopsOnly) return { routerValue: saved.value, label: saved.key, lat: saved.lat, lon: saved.lon, stopId: saved.stopId, key: saved.key };
   return resolvePlace(d.tr, text, opts);
 }
@@ -247,7 +249,8 @@ async function onIntent(intent: Intent, chatId: number, d: Deps): Promise<void> 
     case "goto": {
       const ps = await places(d);
       const loc = await d.store.get<LastLocation>("lastLocation");
-      const target = ps[intent.target];
+      const tk = matchSavedKey(intent.target, Object.keys(ps));
+      const target = tk ? ps[tk] : undefined;
       if (!target && ["дом", "работа", "универ"].includes(intent.target)) {
         await d.tg.send(chatId, `Сначала сохраните место «${esc(intent.target)}»: <code>/place ${esc(intent.target)} улица и дом</code>`);
         return;

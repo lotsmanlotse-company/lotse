@@ -44,6 +44,25 @@ test("parses routes, times, arrive-by, tomorrow", () => {
   assert.deepEqual(parseIntent("/route Hbf → Messe"), { kind: "route", from: "Hbf", to: "Messe", time: undefined, arriveBy: undefined, tomorrow: undefined });
 });
 
+test("saved keys survive Russian endings", async () => {
+  const { matchSavedKey } = await import("../src/commands.js");
+  assert.equal(matchSavedKey("работе", ["дом", "работа"]), "работа");
+  assert.equal(matchSavedKey("дому", ["дом", "работа"]), "дом");
+  assert.equal(matchSavedKey("спортзала", ["спортзал"]), "спортзал");
+  assert.equal(matchSavedKey("Leipzig Hbf", ["дом", "работа"]), undefined);
+  assert.equal(matchSavedKey("домодедово", ["дом"]), undefined);
+});
+
+test("«до» and «к» work like the arrow", () => {
+  assert.deepEqual(parseIntent("Hbf до Messe"), { kind: "route", from: "Hbf", to: "Messe", time: undefined, arriveBy: undefined, tomorrow: undefined });
+  assert.deepEqual(parseIntent("Hbf к Messe"), { kind: "route", from: "Hbf", to: "Messe", time: undefined, arriveBy: undefined, tomorrow: undefined });
+  assert.deepEqual(parseIntent("от Hbf к Messe к 9:00"), { kind: "route", from: "Hbf", to: "Messe", time: "09:00", arriveBy: true, tomorrow: undefined });
+  assert.deepEqual(parseIntent("Hbf до Messe в 7:45"), { kind: "route", from: "Hbf", to: "Messe", time: "07:45", arriveBy: undefined, tomorrow: undefined });
+  assert.deepEqual(parseIntent("к Augustusplatz"), { kind: "goto", target: "augustusplatz", time: undefined, arriveBy: undefined, tomorrow: undefined });
+  assert.deepEqual(parsePatrol("пн-пт к 9:00 дом к универ"), { days: [1, 2, 3, 4, 5], time: "09:00", arriveBy: true, from: "дом", to: "универ" });
+  assert.deepEqual(parsePatrol("будни 7:40 дом до работа"), { days: [1, 2, 3, 4, 5], time: "07:40", arriveBy: false, from: "дом", to: "работа" });
+});
+
 test("parses the other commands", () => {
   assert.deepEqual(parseIntent("Augustusplatz"), { kind: "departures", stop: "Augustusplatz" });
   assert.deepEqual(parseIntent("/dep Hbf"), { kind: "departures", stop: "Hbf" });
@@ -368,6 +387,10 @@ test("bot: saved places, «домой» asks where from, location answers it", a
   assert.match(h.sent.at(-1)!.html, /📍 здесь → работа/);
   await handleUpdate(msg(5, "работа → дом"), h.d);
   assert.match(h.sent.at(-1)!.html, /<b>работа → дом<\/b>/);
+  await handleUpdate(msg(5, "дом до работы"), h.d);
+  assert.match(h.sent.at(-1)!.html, /<b>дом → работа<\/b>/);
+  await handleUpdate(msg(5, "от дома к работе"), h.d);
+  assert.match(h.sent.at(-1)!.html, /<b>дом → работа<\/b>/);
 });
 
 test("bot: morning patrol plans, reports, watches and starts collecting data", async () => {

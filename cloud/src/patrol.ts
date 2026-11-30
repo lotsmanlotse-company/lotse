@@ -23,7 +23,7 @@ const DAY: Record<string, number> = { пн: 1, вт: 2, ср: 3, чт: 4, пт: 
 const DAY_NAMES = ["", "пн", "вт", "ср", "чт", "пт", "сб", "вс"];
 const DAYS_RE = /(по будням|будни|выходные|ежедневно|каждый день)|((?:пн|вт|ср|чт|пт|сб|вс)(?:\s*[-–]\s*(?:пн|вт|ср|чт|пт|сб|вс)|(?:\s*,\s*(?:пн|вт|ср|чт|пт|сб|вс))+)?)(?=[\s,]|$)/gi;
 const TIME_RE = /(?:^|\s)(?:(в|к)\s*)?(\d{1,2})[:.](\d{2})(?=\s|$)/i;
-const SEP = /\s*(?:→|->|—|–|\s-\s|\s+до\s+)\s*/i;
+const SEP = /\s*(?:→|->|—|–|\s-\s|\s+до\s+|\s+ко?\s+)\s*/i;
 
 export function parseDays(text: string): { days: number[]; rest: string } {
   const set = new Set<number>();
