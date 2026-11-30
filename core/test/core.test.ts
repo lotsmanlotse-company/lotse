@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { loadConfig } from "../src/config.js";
 import { mapBoard, mapFacilities, boardRequest, type ObResponse } from "../src/db.js";
 import { parseCoords, looksLikeStopId, distanceM } from "../src/places.js";
-import { berlinOffsetMinutes, clock, delayMinutes, parseUserTime } from "../src/time.js";
+import { berlinOffsetMinutes, clock, clockWithDay, delayMinutes, parseUserTime } from "../src/time.js";
 import { evaFromStopId, mapItinerary, mapStopTime, Transitous, type MotisPlanResponse, type MotisStopTimesResponse } from "../src/transitous.js";
 
 const fx = <T>(name: string): T => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8")) as T;
@@ -16,6 +16,11 @@ test("time: Berlin clock, offsets across DST, delays", () => {
   assert.equal(berlinOffsetMinutes(new Date("2026-07-15T12:00:00Z")), 120);
   assert.equal(delayMinutes("2026-11-30T20:09:00Z", "2026-11-30T20:08:00Z"), 1);
   assert.equal(delayMinutes(undefined, "2026-11-30T20:08:00Z"), undefined);
+});
+
+test("time: other days get a short Russian weekday", () => {
+  assert.equal(clockWithDay("2026-12-01T03:45:00Z", NOW), "вт 01.12 04:45");
+  assert.equal(clockWithDay("2026-11-30T21:45:00Z", NOW), "22:45");
 });
 
 test("time: parses user times as Berlin local", () => {

@@ -3,6 +3,7 @@
 export const TZ = "Europe/Berlin";
 
 const hm = new Intl.DateTimeFormat("de-DE", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false });
+const dayParts = new Intl.DateTimeFormat("ru-RU", { timeZone: TZ, weekday: "short", day: "2-digit", month: "2-digit" });
 const ymd = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
 const parts = new Intl.DateTimeFormat("en-US", {
   timeZone: TZ,
@@ -34,8 +35,8 @@ export function clockWithDay(iso: string | undefined, now: Date = new Date()): s
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return undefined;
   if (berlinDate(d) === berlinDate(now)) return hm.format(d);
-  const day = new Intl.DateTimeFormat("de-DE", { timeZone: TZ, weekday: "short", day: "2-digit", month: "2-digit" }).format(d);
-  return `${day} ${hm.format(d)}`;
+  const p = Object.fromEntries(dayParts.formatToParts(d).map((x) => [x.type, x.value]));
+  return `${p.weekday} ${p.day}.${p.month} ${hm.format(d)}`;
 }
 
 /** Whole minutes between scheduled and actual time (positive = late). */

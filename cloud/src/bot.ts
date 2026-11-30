@@ -170,7 +170,15 @@ async function onIntent(intent: Intent, chatId: number, d: Deps): Promise<void> 
   }
 }
 
-async function sendPlan(chatId: number, d: Deps, its: MotisItinerary[], fromLabel: string, toLabel: string, toPlace: string, now: Date): Promise<void> {
+/** Late at night the router fills the list with the first bus of the morning; keep only options near the best one. */
+export function nearOptions(its: MotisItinerary[]): MotisItinerary[] {
+  if (its.length <= 1) return its;
+  const first = Math.min(...its.map((it) => new Date(it.startTime).getTime()));
+  return its.filter((it) => new Date(it.startTime).getTime() - first <= 90 * 60_000);
+}
+
+async function sendPlan(chatId: number, d: Deps, allIts: MotisItinerary[], fromLabel: string, toLabel: string, toPlace: string, now: Date): Promise<void> {
+  const its = nearOptions(allIts);
   const options = its.map((it) => mapItinerary(it, now));
   const pid = d.newId();
   const title = `${fromLabel.replace(/^Leipzig,\s*/i, "")} → ${toLabel.replace(/^Leipzig,\s*/i, "")}`;

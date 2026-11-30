@@ -67,6 +67,14 @@ test("route message shows delays and escapes HTML", () => {
   assert.equal(when({ planned: "21:30" }, true), "<s>21:30</s>");
 });
 
+test("night: options hours after the best one are dropped", async () => {
+  const { nearOptions } = await import("../src/bot.js");
+  const mk = (start: string) => ({ duration: 1, startTime: start, endTime: start, transfers: 0, legs: [] });
+  const kept = nearOptions([mk("2026-11-30T21:45:00Z"), mk("2026-11-30T21:45:00Z"), mk("2026-12-01T03:45:00Z")]);
+  assert.equal(kept.length, 2);
+  assert.equal(nearOptions([mk("2026-12-01T03:45:00Z")]).length, 1);
+});
+
 // ---------- watch logic ----------
 
 test("watch: walking, slack, leave reminder, delay and platform alerts", () => {
