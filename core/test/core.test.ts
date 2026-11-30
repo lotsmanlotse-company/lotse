@@ -116,7 +116,7 @@ test("openboards: request shape and board mapping (synthetic fixture)", () => {
   assert.equal(b.station, "Leipzig Hbf");
   assert.equal(b.stada, "3631");
   assert.deepEqual(b.station_messages, ["Bauarbeiten Leipzig–Markkleeberg"]);
-  const [re, s, ice] = b.departures;
+  const [s, re, ice] = b.departures;
   assert.equal(re.train, "RE6");
   assert.equal(re.destination, "Chemnitz Hbf");
   assert.deepEqual(re.time, { planned: "07:45", expected: "07:52", delay_min: 7, source: "PREVIEW" });

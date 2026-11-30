@@ -1,48 +1,201 @@
 {
-  "_comment": "SYNTHETIC answer built from the OpenBoards 1.0.3 OpenAPI schema (not captured live). Replace with a real capture once keys are set.",
-  "departures": [
-    {
-      "departureId": "d1", "evaNumber": "8010205",
-      "time": "2026-12-01T06:52:00Z", "timeSchedule": "2026-12-01T06:45:00Z", "timeType": "PREVIEW",
-      "platform": { "name": "14" }, "platformSchedule": { "name": "12" },
-      "messages": [11, 12],
-      "transport": { "category": "RE", "journeyNumber": 16312, "line": { "name": "RE6" }, "type": "REGIONAL_TRAIN", "administrationId": "80", "categoryInternal": "RE", "journeyDescription": "RE 6", "operationalJourneyNumber": "16312" },
-      "journeyInfo": { "destination": { "evaNumber": "8010184" } }
+ "_comment": "SYNTHETIC answer built from the OpenBoards 1.0.3 OpenAPI schema (not captured live). Replace with a real capture once keys are set.",
+ "departures": [
+  {
+   "departureId": "d2",
+   "evaNumber": "8098205",
+   "time": "2026-12-01T06:58:00Z",
+   "timeSchedule": "2026-12-01T06:58:00Z",
+   "timeType": "SCHEDULE",
+   "cancelled": true,
+   "platform": {
+    "name": "2"
+   },
+   "platformSchedule": {
+    "name": "2"
+   },
+   "transport": {
+    "category": "S",
+    "journeyNumber": 37512,
+    "line": {
+     "name": "S5X"
     },
-    {
-      "departureId": "d2", "evaNumber": "8010205",
-      "time": "2026-12-01T06:58:00Z", "timeSchedule": "2026-12-01T06:58:00Z", "timeType": "SCHEDULE",
-      "cancelled": true,
-      "platform": { "name": "2" }, "platformSchedule": { "name": "2" },
-      "transport": { "category": "S", "journeyNumber": 37512, "line": { "name": "S5X" }, "type": "CITY_TRAIN", "administrationId": "80", "categoryInternal": "S", "journeyDescription": "S 5X", "operationalJourneyNumber": "37512" },
-      "journeyInfo": { "destination": { "evaNumber": "8010134" } }
-    },
-    {
-      "departureId": "d3", "evaNumber": "8010205",
-      "time": "2026-12-01T07:15:00Z", "timeSchedule": "2026-12-01T07:15:00Z", "timeType": "PREVIEW",
-      "platform": { "name": "11" }, "platformSchedule": { "name": "11" },
-      "transport": { "category": "ICE", "journeyNumber": 1601, "type": "HIGH_SPEED_TRAIN", "administrationId": "80", "categoryInternal": "ICE", "journeyDescription": "ICE 1601", "operationalJourneyNumber": "1601" },
-      "journeyInfo": { "destination": { "evaNumber": "8011160" } }
+    "type": "CITY_TRAIN",
+    "administrationId": "80",
+    "categoryInternal": "S",
+    "journeyDescription": "S 5X",
+    "operationalJourneyNumber": "37512"
+   },
+   "journeyInfo": {
+    "destination": {
+     "evaNumber": "8010134"
     }
-  ],
-  "disruptionCommunications": [21],
-  "messages": {
-    "disruptions": [
-      { "messageID": 21, "disruptionID": "x", "disruptionCommunicationID": "y", "effect": "DELAY", "descriptions": [{ "language": "deu", "text": "Bauarbeiten zwischen Leipzig und Markkleeberg.", "textShort": "Bauarbeiten Leipzig–Markkleeberg" }] }
-    ],
-    "risCauseCodes": [
-      { "messageID": 11, "code": "43", "descriptions": [{ "language": "deu", "text": "Verspätung eines vorausfahrenden Zuges" }] }
-    ],
-    "attributes": [
-      { "messageID": 12, "code": "FB", "descriptions": [{ "language": "deu", "text": "Fahrradmitnahme begrenzt möglich" }] }
-    ]
+   }
   },
-  "stopPlaces": [
-    { "evaNumber": "8010205", "stada": "3631", "localizedNames": [{ "language": "deu", "name": "Leipzig Hbf" }] },
-    { "evaNumber": "8010184", "localizedNames": [{ "language": "deu", "name": "Chemnitz Hbf" }] },
-    { "evaNumber": "8010134", "localizedNames": [{ "language": "deu", "name": "Gößnitz" }] },
-    { "evaNumber": "8011160", "localizedNames": [{ "language": "deu", "name": "Berlin Hbf" }] }
+  {
+   "departureId": "d1",
+   "evaNumber": "8010205",
+   "time": "2026-12-01T06:52:00Z",
+   "timeSchedule": "2026-12-01T06:45:00Z",
+   "timeType": "PREVIEW",
+   "platform": {
+    "name": "14"
+   },
+   "platformSchedule": {
+    "name": "12"
+   },
+   "messages": [
+    11,
+    12
+   ],
+   "transport": {
+    "category": "RE",
+    "journeyNumber": 16312,
+    "line": {
+     "name": "RE6"
+    },
+    "type": "REGIONAL_TRAIN",
+    "administrationId": "80",
+    "categoryInternal": "RE",
+    "journeyDescription": "RE 6",
+    "operationalJourneyNumber": "16312"
+   },
+   "journeyInfo": {
+    "destination": {
+     "evaNumber": "8010184"
+    }
+   }
+  },
+  {
+   "departureId": "d3",
+   "evaNumber": "8010205",
+   "time": "2026-12-01T07:15:00Z",
+   "timeSchedule": "2026-12-01T07:15:00Z",
+   "timeType": "PREVIEW",
+   "platform": {
+    "name": "11"
+   },
+   "platformSchedule": {
+    "name": "11"
+   },
+   "transport": {
+    "category": "ICE",
+    "journeyNumber": 1601,
+    "type": "HIGH_SPEED_TRAIN",
+    "administrationId": "80",
+    "categoryInternal": "ICE",
+    "journeyDescription": "ICE 1601",
+    "operationalJourneyNumber": "1601"
+   },
+   "journeyInfo": {
+    "destination": {
+     "evaNumber": "8011160"
+    }
+   }
+  }
+ ],
+ "disruptionCommunications": [
+  21
+ ],
+ "messages": {
+  "disruptions": [
+   {
+    "messageID": 21,
+    "disruptionID": "x",
+    "disruptionCommunicationID": "y",
+    "effect": "DELAY",
+    "descriptions": [
+     {
+      "language": "deu",
+      "text": "Bauarbeiten zwischen Leipzig und Markkleeberg.",
+      "textShort": "Bauarbeiten Leipzig–Markkleeberg"
+     }
+    ]
+   }
   ],
-  "stations": [{ "stada": "3631", "localizedNames": [{ "language": "deu", "name": "Leipzig Hbf" }] }],
-  "meta": {}
+  "risCauseCodes": [
+   {
+    "messageID": 11,
+    "code": "43",
+    "descriptions": [
+     {
+      "language": "deu",
+      "text": "Verspätung eines vorausfahrenden Zuges"
+     }
+    ]
+   }
+  ],
+  "attributes": [
+   {
+    "messageID": 12,
+    "code": "FB",
+    "descriptions": [
+     {
+      "language": "deu",
+      "text": "Fahrradmitnahme begrenzt möglich"
+     }
+    ]
+   }
+  ]
+ },
+ "stopPlaces": [
+  {
+   "evaNumber": "8010205",
+   "stada": "3631",
+   "localizedNames": [
+    {
+     "language": "deu",
+     "name": "Leipzig Hbf"
+    }
+   ]
+  },
+  {
+   "evaNumber": "8010184",
+   "localizedNames": [
+    {
+     "language": "deu",
+     "name": "Chemnitz Hbf"
+    }
+   ]
+  },
+  {
+   "evaNumber": "8010134",
+   "localizedNames": [
+    {
+     "language": "deu",
+     "name": "Gößnitz"
+    }
+   ]
+  },
+  {
+   "evaNumber": "8011160",
+   "localizedNames": [
+    {
+     "language": "deu",
+     "name": "Berlin Hbf"
+    }
+   ]
+  },
+  {
+   "evaNumber": "8098205",
+   "localizedNames": [
+    {
+     "language": "deu",
+     "name": "Leipzig Hbf (tief)"
+    }
+   ]
+  }
+ ],
+ "stations": [
+  {
+   "stada": "3631",
+   "localizedNames": [
+    {
+     "language": "deu",
+     "name": "Leipzig Hbf"
+    }
+   ]
+  }
+ ],
+ "meta": {}
 }

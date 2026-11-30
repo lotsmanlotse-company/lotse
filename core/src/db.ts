@@ -157,7 +157,8 @@ export function mapBoard(res: ObResponse, now: Date = new Date()) {
   const stationWide = (res.disruptionCommunications ?? []).map((id) => byId.get(id)?.text).filter((x): x is string => !!x);
   const station = res.stations?.[0];
   return {
-    station: names.get(res.departures[0]?.evaNumber ?? "") ?? station?.localizedNames[0]?.name,
+    // The board covers the whole station group (e.g. Leipzig Hbf + Hbf (tief)); name the group, not one part.
+    station: (station?.localizedNames.find((x) => x.language === "deu") ?? station?.localizedNames[0])?.name ?? names.get(res.departures[0]?.evaNumber ?? ""),
     stada: station?.stada ?? res.stopPlaces?.[0]?.stada,
     station_messages: stationWide.length ? [...new Set(stationWide)].slice(0, 5) : undefined,
     departures,
