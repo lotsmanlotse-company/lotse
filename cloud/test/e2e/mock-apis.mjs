@@ -31,7 +31,13 @@ createServer(async (req, res) => {
   };
   if (u.pathname.startsWith("/bot")) {
     const method = u.pathname.split("/").pop();
-    sent.push({ method, ua: req.headers["user-agent"], ...JSON.parse(body || "{}") });
+    let payload = {};
+    try {
+      payload = JSON.parse(body || "{}");
+    } catch {
+      payload = { multipart: true, bytes: body.length, csvLines: (body.match(/\n/g) ?? []).length };
+    }
+    sent.push({ method, ua: req.headers["user-agent"], ...payload });
     return json({ ok: true, result: {} });
   }
   if (u.pathname === "/__sent") return json(sent);
@@ -45,6 +51,14 @@ createServer(async (req, res) => {
     sent.push({ method: "transitous.trip", tripId: u.searchParams.get("tripId") });
     return json(trip(u.searchParams.get("tripId")));
   }
-  if (u.pathname === "/api/v6/stoptimes") return json(fx("stoptimes-hbf.json"));
+  if (u.pathname === "/api/v6/stoptimes") {
+    // Move the recorded board to "now" so the sampler sees upcoming departures.
+    const st = JSON.parse(fx("stoptimes-hbf.json"));
+    const delta = Date.now() + 5 * 60000 - new Date(st.stopTimes[0].place.scheduledDeparture).getTime();
+    const mv = (iso) => (iso ? new Date(new Date(iso).getTime() + delta).toISOString() : iso);
+    for (const x of st.stopTimes) for (const k of ["arrival", "departure", "scheduledArrival", "scheduledDeparture"]) x.place[k] = mv(x.place[k]);
+    sent.push({ method: "transitous.stoptimes" });
+    return json(st);
+  }
   json({ error: "not found" }, 404);
 }).listen(port, "127.0.0.1", () => console.log(`mock apis on ${port}`));

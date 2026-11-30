@@ -4,16 +4,42 @@ export type Intent =
   | { kind: "start" }
   | { kind: "help" }
   | { kind: "route"; from: string; to: string; time?: string; arriveBy?: boolean; tomorrow?: boolean }
+  | { kind: "goto"; target: string; time?: string; arriveBy?: boolean; tomorrow?: boolean }
   | { kind: "departures"; stop: string }
   | { kind: "board"; station: string }
   | { kind: "lifts"; station: string }
   | { kind: "watching" }
   | { kind: "stop" }
+  | { kind: "setPlace"; key: string; query: string }
+  | { kind: "delPlace"; key: string }
+  | { kind: "places" }
+  | { kind: "addPatrol"; text: string }
+  | { kind: "delPatrol"; index: number }
+  | { kind: "patrols" }
+  | { kind: "track"; stop: string }
+  | { kind: "untrack"; index: number }
+  | { kind: "tracked" }
+  | { kind: "stats" }
+  | { kind: "export" }
   | { kind: "unknown"; text: string };
 
 const ROUTE_SEP = /\s*(?:→|->|—|–|\s-\s|\s+до\s+|\s+nach\s+|\s+to\s+)\s*/i;
 const TIME_TAIL = /\s+(?:(в|к|um|at|bis)\s+)?(завтра\s+|morgen\s+)?(\d{1,2})[:.](\d{2})\s*$/i;
 const TOMORROW_TAIL = /\s+(?:завтра|morgen)\s*$/i;
+const DELETE_WORD = /^(?:удалить|убрать|delete|del|rm|-)\s+/i;
+
+/** Everyday words for saved places: "домой" → "дом", "на работу" → "работа". */
+export const PLACE_SYNONYMS: [RegExp, string][] = [
+  [/^(домой|дом|до дома|nach hause|home)$/i, "дом"],
+  [/^(на работу|работа|на работе|zur arbeit|arbeit|work)$/i, "работа"],
+  [/^(в универ|универ|на учёбу|на учебу|в университет|uni)$/i, "универ"],
+];
+
+export function canonicalPlaceKey(s: string): string {
+  const t = s.trim().toLowerCase().replace(/ё/g, "е");
+  for (const [re, key] of PLACE_SYNONYMS) if (re.test(t)) return key;
+  return t;
+}
 
 function stripCommand(text: string, ...names: string[]): string | undefined {
   for (const n of names) {
@@ -23,23 +49,7 @@ function stripCommand(text: string, ...names: string[]): string | undefined {
   return undefined;
 }
 
-export function parseIntent(raw: string): Intent {
-  const text = raw.trim().replace(/\s+/g, " ");
-  if (!text) return { kind: "help" };
-  if (/^\/start\b/i.test(text)) return { kind: "start" };
-  if (/^\/?(help|помощь|\?)$/i.test(text)) return { kind: "help" };
-  if (/^\/?(watching|слежу|слежка)$/i.test(text)) return { kind: "watching" };
-  if (/^\/?(stop|стоп|хватит)$/i.test(text)) return { kind: "stop" };
-
-  let rest: string | undefined;
-  if ((rest = stripCommand(text, "dep", "табло", "отправления", "abfahrt")) !== undefined) return rest ? { kind: "departures", stop: rest } : { kind: "help" };
-  if ((rest = stripCommand(text, "board", "поезда", "züge", "zuege")) !== undefined) return rest ? { kind: "board", station: rest } : { kind: "help" };
-  if ((rest = stripCommand(text, "lift", "lifts", "лифты", "лифт", "aufzug")) !== undefined) return rest ? { kind: "lifts", station: rest } : { kind: "help" };
-
-  let body = stripCommand(text, "route", "маршрут") ?? text;
-  body = body.replace(/^(?:от|из|с|von|from)\s+/i, "");
-
-  // Time at the end: "… в 7:45", "… к 9:00" (arrive by), "… завтра в 8.10".
+function takeTime(body: string): { body: string; time?: string; arriveBy?: boolean; tomorrow?: boolean } {
   let time: string | undefined;
   let arriveBy: boolean | undefined;
   let tomorrow = false;
@@ -58,10 +68,65 @@ export function parseIntent(raw: string): Intent {
     tomorrow = true;
     body = body.replace(TOMORROW_TAIL, "").trim();
   }
+  return { body, time, arriveBy, tomorrow: tomorrow || undefined };
+}
+
+export function parseIntent(raw: string): Intent {
+  const text = raw.trim().replace(/\s+/g, " ");
+  if (!text) return { kind: "help" };
+  if (/^\/start\b/i.test(text)) return { kind: "start" };
+  if (/^\/?(help|помощь|\?)$/i.test(text)) return { kind: "help" };
+  if (/^\/?(watching|слежу|слежка)$/i.test(text)) return { kind: "watching" };
+  if (/^\/?(stop|стоп|хватит)$/i.test(text)) return { kind: "stop" };
+  if (/^\/?(places|места|мои места)$/i.test(text)) return { kind: "places" };
+  if (/^\/?(stats|статистика)$/i.test(text)) return { kind: "stats" };
+  if (/^\/?(export|экспорт|выгрузка)$/i.test(text)) return { kind: "export" };
+
+  let rest: string | undefined;
+  if ((rest = stripCommand(text, "place", "место")) !== undefined) {
+    if (!rest) return { kind: "places" };
+    if (DELETE_WORD.test(rest)) return { kind: "delPlace", key: canonicalPlaceKey(rest.replace(DELETE_WORD, "")) };
+    const m = /^(\S+)\s*(?:=|:)?\s+(.+)$/.exec(rest);
+    return m ? { kind: "setPlace", key: canonicalPlaceKey(m[1]), query: m[2].trim() } : { kind: "unknown", text };
+  }
+  // "дом = Karl-Liebknecht-Str. 12"
+  const eq = /^([\p{L}\d_-]{2,20})\s*=\s*(.+)$/u.exec(text);
+  if (eq) return { kind: "setPlace", key: canonicalPlaceKey(eq[1]), query: eq[2].trim() };
+
+  if ((rest = stripCommand(text, "daily", "ежедневно", "дозор")) !== undefined) {
+    if (!rest) return { kind: "patrols" };
+    if (DELETE_WORD.test(rest)) return { kind: "delPatrol", index: Number(rest.replace(DELETE_WORD, "")) || 0 };
+    return { kind: "addPatrol", text: rest };
+  }
+  if ((rest = stripCommand(text, "untrack")) !== undefined) return { kind: "untrack", index: Number(rest) || 0 };
+  if ((rest = stripCommand(text, "track", "собирать")) !== undefined) {
+    if (!rest) return { kind: "tracked" };
+    if (DELETE_WORD.test(rest)) return { kind: "untrack", index: Number(rest.replace(DELETE_WORD, "")) || 0 };
+    return { kind: "track", stop: rest };
+  }
+
+  if ((rest = stripCommand(text, "dep", "табло", "отправления", "abfahrt")) !== undefined) return rest ? { kind: "departures", stop: rest } : { kind: "help" };
+  if ((rest = stripCommand(text, "board", "поезда", "züge", "zuege")) !== undefined) return rest ? { kind: "board", station: rest } : { kind: "help" };
+  if ((rest = stripCommand(text, "lift", "lifts", "лифты", "лифт", "aufzug")) !== undefined) return rest ? { kind: "lifts", station: rest } : { kind: "help" };
+
+  let body = stripCommand(text, "route", "маршрут") ?? text;
+  body = body.replace(/^(?:от|из|с|von|from)\s+/i, "");
+  const t = takeTime(body);
+  body = t.body;
 
   const parts = body.split(ROUTE_SEP).map((p) => p.trim()).filter(Boolean);
-  if (parts.length === 2) return { kind: "route", from: parts[0], to: parts[1], time, arriveBy, tomorrow: tomorrow || undefined };
-  if (parts.length === 1 && !time && !text.startsWith("/")) return { kind: "departures", stop: parts[0] };
+  if (parts.length === 2) return { kind: "route", from: parts[0], to: parts[1], time: t.time, arriveBy: t.arriveBy, tomorrow: t.tomorrow };
+
+  // "домой", "на работу к 9:00", "в Halle Hbf", "к Augustusplatz" — from where you are.
+  if (parts.length === 1) {
+    const one = parts[0];
+    if (PLACE_SYNONYMS.some(([re]) => re.test(one.toLowerCase()))) {
+      return { kind: "goto", target: canonicalPlaceKey(one), time: t.time, arriveBy: t.arriveBy, tomorrow: t.tomorrow };
+    }
+    const to = /^(?:в|во|на|к|ко|zu|zum|zur|nach)\s+(.+)$/i.exec(one);
+    if (to) return { kind: "goto", target: canonicalPlaceKey(to[1]), time: t.time, arriveBy: t.arriveBy, tomorrow: t.tomorrow };
+    if (!t.time && !text.startsWith("/")) return { kind: "departures", stop: one };
+  }
   return { kind: "unknown", text };
 }
 
@@ -69,11 +134,12 @@ export const HELP = [
   "<b>Lotse</b> — ваш лоцман по транспорту.",
   "",
   "<b>Маршрут:</b> <code>Hbf → Connewitzer Kreuz</code>",
-  "  с временем: <code>Hbf → Messe в 7:45</code>, к сроку: <code>Hbf → Messe к 9:00</code>",
-  "  на завтра: <code>Hbf → Halle Hbf завтра в 8:10</code>",
-  "<b>Отправления с остановки:</b> просто название, например <code>Augustusplatz</code>",
-  "<b>Поезда DB (пути, отмены):</b> <code>/board Leipzig Hbf</code>",
-  "<b>Лифты:</b> <code>/lift Leipzig Hbf</code>",
-  "<b>Слежение:</b> под маршрутом нажмите «👁 Следить» — я напишу об опоздании, отмене, смене пути и когда пора выходить.",
-  "<code>/watching</code> — за чем слежу, <code>/stop</code> — перестать.",
+  "  с временем: <code>Hbf → Messe в 7:45</code>, к сроку: <code>… к 9:00</code>, на завтра: <code>… завтра в 8:10</code>",
+  "<b>Мои места:</b> <code>/place дом Karl-Liebknecht-Str. 12</code> — потом просто <code>домой</code>, <code>на работу к 9:00</code>, <code>работа → дом</code>",
+  "  📍 пришлите геопозицию — спрошу, куда ехать. <code>/places</code> — список",
+  "<b>Отправления:</b> просто название остановки, например <code>Augustusplatz</code>",
+  "<b>Поезда DB:</b> <code>/board Leipzig Hbf</code> · <b>Лифты:</b> <code>/lift Leipzig Hbf</code>",
+  "<b>Слежение:</b> кнопка «👁 Следить» под маршрутом. <code>/watching</code>, <code>/stop</code>",
+  "<b>Утренний дозор:</b> <code>/daily пн-пт 7:40 дом → работа</code> или <code>/daily будни к 9:00 дом → универ</code> — сам проверю дорогу и начну следить. <code>/daily</code> — список",
+  "<b>Данные:</b> <code>/track Augustusplatz</code> — собирать опоздания остановки, <code>/stats</code> — что накопилось, <code>/export</code> — файл CSV",
 ].join("\n");

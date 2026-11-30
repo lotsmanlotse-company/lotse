@@ -123,11 +123,15 @@ jobs:
           done
           curl -s "$api/setMyCommands" -H "Content-Type: application/json" -d '{"commands":[
             {"command":"help","description":"Что я умею"},
-            {"command":"dep","description":"Отправления: /dep Augustusplatz"},
+            {"command":"places","description":"Мои места (дом, работа…)"},
+            {"command":"daily","description":"Утренний дозор: /daily пн-пт 7:40 дом → работа"},
+            {"command":"watching","description":"За чем я слежу"},
+            {"command":"stop","description":"Перестать следить"},
             {"command":"board","description":"Поезда DB: /board Leipzig Hbf"},
             {"command":"lift","description":"Лифты: /lift Leipzig Hbf"},
-            {"command":"watching","description":"За чем я слежу"},
-            {"command":"stop","description":"Перестать следить"}]}' > /dev/null
+            {"command":"track","description":"Собирать опоздания остановки"},
+            {"command":"stats","description":"Статистика опозданий"},
+            {"command":"export","description":"Выгрузить данные (CSV)"}]}' > /dev/null
           curl -s "$api/getWebhookInfo" | python3 -c 'import sys,json; r=json.load(sys.stdin)["result"]; print("webhook:", r.get("url"), "| pending:", r.get("pending_update_count"), "| last error:", r.get("last_error_message","none"))'
           # A new workers.dev name needs a few minutes for its TLS certificate; Telegram retries meanwhile.
           for i in $(seq 1 10); do

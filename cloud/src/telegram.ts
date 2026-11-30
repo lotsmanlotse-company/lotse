@@ -14,6 +14,7 @@ export interface TgMessage {
   from?: TgUser;
   text?: string;
   date: number;
+  location?: { latitude: number; longitude: number };
 }
 export interface TgCallback {
   id: string;
@@ -59,6 +60,17 @@ export class Telegram {
 
   answer(callbackId: string, text?: string): Promise<unknown> {
     return this.call("answerCallbackQuery", { callback_query_id: callbackId, text });
+  }
+
+  async sendDocument(chatId: number, filename: string, content: string, caption?: string): Promise<unknown> {
+    const form = new FormData();
+    form.append("chat_id", String(chatId));
+    if (caption) form.append("caption", caption);
+    form.append("document", new Blob([content], { type: "text/csv" }), filename);
+    const res = await fetch(`${this.base}/bot${this.token}/sendDocument`, { method: "POST", body: form });
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+    if (!json.ok) console.error(`telegram sendDocument failed: ${res.status} ${json.description ?? ""}`);
+    return json;
   }
 
   typing(chatId: number): Promise<unknown> {

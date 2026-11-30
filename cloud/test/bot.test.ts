@@ -10,6 +10,7 @@ import { formatRoute, when } from "../src/format.js";
 import { createWatch, evaluate, applyTrip, nextCheck, type Watch } from "../src/watch.js";
 import { mapItinerary } from "../../core/src/transitous.js";
 import type { Keyboard } from "../src/telegram.js";
+import type { Obs, ObsStore } from "../src/obs.js";
 
 const coreFx = (name: string) => readFileSync(new URL(`../../core/test/fixtures/${name}`, import.meta.url), "utf8");
 
@@ -145,8 +146,20 @@ class MemStore implements Store {
   }
 }
 
+class MemObs implements ObsStore {
+  rows = new Map<string, Obs>();
+  async upsert(rows: Obs[]) {
+    for (const r of rows) this.rows.set(`${r.tripId}|${r.stopId}`, { ...r });
+  }
+  async since(from: string) {
+    return [...this.rows.values()].filter((r) => r.sched >= from).sort((a, b) => a.sched.localeCompare(b.sched));
+  }
+}
+
 function harness(now: number) {
   const sent: { chat: number; html: string; kb?: Keyboard }[] = [];
+  const docs: { name: string; content: string }[] = [];
+  const obs = new MemObs();
   const answers: string[] = [];
   let alarm: number | undefined;
   let clock = now;
@@ -170,10 +183,12 @@ function harness(now: number) {
       send: async (chat, html, kb) => void sent.push({ chat, html, kb }),
       answer: async (_id, text) => void answers.push(text ?? ""),
       typing: async () => undefined,
+      sendDocument: async (_chat, name, content) => void docs.push({ name, content }),
     },
     tr: new Transitous(cfg),
     cfg,
     store: new MemStore(),
+    obs,
     now: () => clock,
     newId: () => `id${++ids}`,
     setAlarm: async (at) => {
@@ -183,6 +198,9 @@ function harness(now: number) {
   return {
     d,
     sent,
+    docs,
+    obs,
+    plan,
     answers,
     tripShift,
     setNow: (t: number) => (clock = t),
@@ -219,7 +237,7 @@ test("bot: route → watch → alerts → end-of-trip question", async () => {
   await handleUpdate(cb(42, "w:id1:0"), h.d);
   assert.equal(h.answers.at(-1), "Слежу 👁");
   assert.match(h.sent.at(-1)!.html, /👁 Слежу: .*<b>65<\/b>/);
-  assert.match(h.sent.at(-1)!.html, /Начну проверять в 20:29/);
+  assert.match(h.sent.at(-1)!.html, /Начну проверять сегодня в 20:29/);
   // First tick 45 min before the 21:14 start.
   assert.equal(h.takeAlarm(), new Date("2026-11-30T19:29:00Z").getTime());
 
@@ -265,4 +283,128 @@ test("bot: departures by stop name", async () => {
   await handleUpdate(msg(7, "/start"), h.d);
   await handleUpdate(msg(7, "Leipzig Hbf"), h.d);
   assert.match(h.sent.at(-1)!.html, /🚆 <b>S5X<\/b> → Gößnitz/);
+});
+
+// ---------- places, patrols, data ----------
+
+import { parsePatrol, parseDays, dueRun, nextFire, describePatrol, type Patrol } from "../src/patrol.js";
+import { obsFromStopTimes, summarize, toCsv, inActiveHours, nextSample, formatStats } from "../src/obs.js";
+import type { MotisStopTimesResponse } from "../../core/src/transitous.js";
+
+test("commands: places, going somewhere, patrols, tracking", () => {
+  assert.deepEqual(parseIntent("/place дом Karl-Liebknecht-Str. 12"), { kind: "setPlace", key: "дом", query: "Karl-Liebknecht-Str. 12" });
+  assert.deepEqual(parseIntent("работа = Augustusplatz 10"), { kind: "setPlace", key: "работа", query: "Augustusplatz 10" });
+  assert.deepEqual(parseIntent("/place удалить работа"), { kind: "delPlace", key: "работа" });
+  assert.deepEqual(parseIntent("домой"), { kind: "goto", target: "дом", time: undefined, arriveBy: undefined, tomorrow: undefined });
+  assert.deepEqual(parseIntent("на работу к 9:00"), { kind: "goto", target: "работа", time: "09:00", arriveBy: true, tomorrow: undefined });
+  assert.deepEqual(parseIntent("в Halle Hbf"), { kind: "goto", target: "halle hbf", time: undefined, arriveBy: undefined, tomorrow: undefined });
+  assert.deepEqual(parseIntent("/daily пн-пт 7:40 дом → работа"), { kind: "addPatrol", text: "пн-пт 7:40 дом → работа" });
+  assert.deepEqual(parseIntent("/daily удалить 2"), { kind: "delPatrol", index: 2 });
+  assert.deepEqual(parseIntent("/daily"), { kind: "patrols" });
+  assert.deepEqual(parseIntent("/track Augustusplatz"), { kind: "track", stop: "Augustusplatz" });
+  assert.deepEqual(parseIntent("/untrack 1"), { kind: "untrack", index: 1 });
+  assert.deepEqual(parseIntent("/stats"), { kind: "stats" });
+  assert.deepEqual(parseIntent("Augustusplatz"), { kind: "departures", stop: "Augustusplatz" });
+});
+
+test("patrol: days, time, route; runs on the right mornings", () => {
+  assert.deepEqual(parseDays("пн-пт 7:40").days, [1, 2, 3, 4, 5]);
+  assert.deepEqual(parseDays("пн, ср, пт").days, [1, 3, 5]);
+  assert.deepEqual(parseDays("сб-вс").days, [6, 7]);
+  assert.deepEqual(parseDays("пт-пн").days, [1, 5, 6, 7]);
+  assert.deepEqual(parsePatrol("будни к 9:00 дом → универ"), { days: [1, 2, 3, 4, 5], time: "09:00", arriveBy: true, from: "дом", to: "универ" });
+  assert.deepEqual(parsePatrol("дом → работа в 7:40"), { days: [1, 2, 3, 4, 5], time: "07:40", arriveBy: false, from: "дом", to: "работа" });
+  assert.equal(typeof parsePatrol("пн-пт дом → работа"), "string");
+
+  const p: Patrol = { id: "p", days: [1, 2, 3, 4, 5], time: "07:40", arriveBy: false, from: { label: "A", value: "1,1", key: "дом" }, to: { label: "B", value: "2,2", key: "работа" } };
+  assert.equal(describePatrol(p), "пн–пт 07:40 · дом → работа");
+  // Monday 30.11.2026, 22:00 Berlin → next run Tuesday 07:40 − 50 min = 06:50 Berlin (05:50Z).
+  const mondayEvening = new Date("2026-11-30T21:00:00Z").getTime();
+  assert.equal(new Date(nextFire(p, mondayEvening)!).toISOString(), "2026-12-01T05:50:00.000Z");
+  assert.equal(dueRun(p, mondayEvening), undefined);
+  const due = dueRun(p, new Date("2026-12-01T05:51:00Z").getTime())!;
+  assert.equal(due.date, "2026-12-01");
+  p.lastFired = "2026-12-01";
+  assert.equal(dueRun(p, new Date("2026-12-01T05:52:00Z").getTime()), undefined);
+  // Friday evening → Monday morning.
+  assert.equal(new Date(nextFire(p, new Date("2026-12-04T20:00:00Z").getTime())!).toISOString(), "2026-12-07T05:50:00.000Z");
+});
+
+test("obs: only near departures, stats and CSV", () => {
+  const st = JSON.parse(coreFx("stoptimes-hbf.json")) as MotisStopTimesResponse;
+  const rows = obsFromStopTimes(st.stopTimes, new Date("2026-11-30T19:55:00Z").getTime());
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].line, "S5X");
+  assert.equal(rows[0].delayS, 60);
+  assert.equal(obsFromStopTimes(st.stopTimes, new Date("2026-11-30T23:00:00Z").getTime()).length, 0);
+
+  const many = Array.from({ length: 10 }, (_, i) => ({ ...rows[2], tripId: `t${i}`, sched: `2026-11-${10 + i}T07:00:00Z`, delayS: i * 60 }));
+  const [s] = summarize(many);
+  assert.deepEqual([s.line, s.n, s.medianMin, s.p90Min, Math.round(s.onTimeShare * 100)], ["11", 10, 4, 8, 20]);
+  const text = formatStats(many, [{ stopId: "x", label: "Leipzig, Hauptbahnhof (Tram/Bus)" }], Date.now());
+  assert.match(text, /<b>11<\/b>: обычно \+4 мин · 9 из 10 ≤ \+8 · вовремя 20% · n=10/);
+  assert.match(toCsv(rows).split("\n")[1], /^20261130_20:18_de-DELFI_3500767179,de-DELFI_de:14713:8098205,Leipzig Hbf,S5X,SUBURBAN,Gößnitz,/);
+
+  assert.match(text, /10 наблюдений за 10 дней/);
+  assert.equal(inActiveHours(new Date("2026-11-30T05:00:00Z").getTime()), true); // 06:00 Berlin
+  assert.equal(inActiveHours(new Date("2026-11-30T23:00:00Z").getTime()), false); // 00:00 Berlin
+  const n = nextSample(new Date("2026-11-30T22:40:00Z").getTime(), new Date("2026-11-30T22:30:00Z").getTime());
+  assert.equal(new Date(n).toISOString(), "2026-12-01T04:30:00.000Z"); // 05:30 Berlin
+});
+
+test("bot: saved places, «домой» asks where from, location answers it", async () => {
+  const h = harness(new Date("2026-11-30T19:00:00Z").getTime());
+  await handleUpdate(msg(5, "/start"), h.d);
+  await handleUpdate(msg(5, "/place дом Leipzig Hbf"), h.d);
+  assert.match(h.sent.at(-1)!.html, /✅ «дом» = Leipzig Hbf/);
+  await handleUpdate(msg(5, "/place работа 51.3017,12.3048"), h.d);
+  await handleUpdate(msg(5, "домой"), h.d);
+  assert.match(h.sent.at(-1)!.html, /Откуда едем в «дом»/);
+  assert.equal(h.sent.at(-1)!.kb?.[0][0].callback_data, "gf:работа");
+  await handleUpdate({ update_id: 9, message: { message_id: 9, date: 0, chat: { id: 5, type: "private" }, location: { latitude: 51.3, longitude: 12.3 } } }, h.d);
+  assert.match(h.sent.at(-1)!.html, /📍 здесь → дом/);
+  // Within 30 minutes the location is reused directly.
+  await handleUpdate(msg(5, "на работу"), h.d);
+  assert.match(h.sent.at(-1)!.html, /📍 здесь → работа/);
+  await handleUpdate(msg(5, "работа → дом"), h.d);
+  assert.match(h.sent.at(-1)!.html, /<b>работа → дом<\/b>/);
+});
+
+test("bot: morning patrol plans, reports, watches and starts collecting data", async () => {
+  // Patrol for 21:14 Berlin (the fixture trip), created at 19:00 Berlin on Monday.
+  const h = harness(new Date("2026-11-30T18:00:00Z").getTime());
+  await handleUpdate(msg(5, "/start"), h.d);
+  await handleUpdate(msg(5, "/place дом 51.3017,12.3048"), h.d);
+  await handleUpdate(msg(5, "/daily пн-пт 21:14 дом → Leipzig Hbf"), h.d);
+  assert.match(h.sent.at(-1)!.html, /Дозор добавлен: пн–пт 21:14 · дом → Leipzig Hbf/);
+  assert.match(h.sent.at(-1)!.html, /Первый раз проверю сегодня в 20:24/);
+  const fire = h.takeAlarm()!;
+  assert.equal(new Date(fire).toISOString(), "2026-11-30T19:24:00.000Z");
+
+  h.setNow(fire + 30_000);
+  await tick(h.d);
+  const summary = h.sent.find((s) => s.html.includes("Выход в"))!;
+  assert.match(summary.html, /☀️ <b>дом → Leipzig Hbf<\/b>: всё по плану/);
+  assert.match(summary.html, /Выход в <b>21:14<\/b>/);
+  assert.equal((await h.d.store.list("watch:")).size, 1);
+  const tracked = (await h.d.store.get<{ label: string }[]>("tracked"))!;
+  assert.deepEqual(tracked.map((t) => t.label), ["Leipzig, Wasserturmweg", "Leipzig, Schönauer/Ratzelstr.", "Leipzig, Hauptbahnhof (Tram/Bus)"]);
+  // The same tick sampled the tracked stops; the patrol does not fire twice.
+  assert.equal(await h.d.store.get("lastSample"), fire + 30_000);
+  const before = h.sent.length;
+  h.setNow(fire + 90_000);
+  await tick(h.d);
+  assert.ok(!h.sent.slice(before).some((s) => s.html.includes("Выход в")));
+});
+
+test("bot: /stats and /export", async () => {
+  const h = harness(new Date("2026-11-30T19:55:00Z").getTime());
+  await handleUpdate(msg(5, "/start"), h.d);
+  await handleUpdate(msg(5, "/stats"), h.d);
+  assert.match(h.sent.at(-1)!.html, /Пока мало данных/);
+  await handleUpdate(msg(5, "Leipzig Hbf"), h.d); // departures also feed the data
+  assert.equal(h.obs.rows.size, 3);
+  await handleUpdate(msg(5, "/export"), h.d);
+  assert.equal(h.docs[0].name, "lotse-delays-2026-11-30.csv");
+  assert.equal(h.docs[0].content.split("\n").length, 4);
 });

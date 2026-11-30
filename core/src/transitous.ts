@@ -73,6 +73,7 @@ export interface MotisPlanResponse {
 export interface MotisStopTime {
   place: MotisPlace;
   mode: string;
+  tripId?: string;
   realTime: boolean;
   headsign?: string;
   displayName?: string;
