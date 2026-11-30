@@ -29,7 +29,7 @@ function clean(value: string | undefined): string | undefined {
   return v;
 }
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+export function loadConfig(env: Record<string, string | undefined> = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {}): Config {
   return {
     dbClientId: clean(env.LOTSE_DB_CLIENT_ID),
     dbApiKey: clean(env.LOTSE_DB_API_KEY),

@@ -11,3 +11,6 @@ Thumbs.db
 profile.json
 *.sqlite
 *.db
+.dev.vars
+cloud/.wrangler/
+cloud/dist/

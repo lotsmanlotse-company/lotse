@@ -1,0 +1,23 @@
+name = "lotse"
+main = "src/worker.ts"
+compatibility_date = "2026-11-01"
+workers_dev = true
+account_id = "3d2eb36f1aacfe408c0d4e2229f1758a"
+
+# Secrets (set by the GitHub Actions deploy, never stored in the repo):
+#   TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, LOTSE_DB_CLIENT_ID, LOTSE_DB_API_KEY
+
+[vars]
+LOTSE_WALKING_SPEED_KMH = "5"
+LOTSE_TRANSFER_BUFFER_MIN = "0"
+
+[[durable_objects.bindings]]
+name = "BOT"
+class_name = "LotseBot"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LotseBot"]
+
+[observability]
+enabled = true

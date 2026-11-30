@@ -35,6 +35,7 @@ export interface MotisPlace {
 
 export interface MotisLeg {
   mode: string;
+  tripId?: string;
   from: MotisPlace;
   to: MotisPlace;
   duration: number;
@@ -160,7 +161,16 @@ export class Transitous {
     return requestJson<MotisPlanResponse>(this.planUrl(p), this.cfg.userAgent, { timeoutMs: 25000 });
   }
 
-  stopTimesUrl(p: { stopId?: string; center?: string; time?: Date; n: number; arriveBy?: boolean }): string {
+  tripUrl(tripId: string): string {
+    return this.url("/api/v6/trip", { tripId, detailedLegs: false, language: "de" });
+  }
+
+  /** Whole trip of one vehicle with live times at every stop — used to watch a booked leg. */
+  async trip(tripId: string): Promise<MotisItinerary> {
+    return requestJson<MotisItinerary>(this.tripUrl(tripId), this.cfg.userAgent);
+  }
+
+  stopTimesUrl(p:{ stopId?: string; center?: string; time?: Date; n: number; arriveBy?: boolean }): string {
     return this.url("/api/v6/stoptimes", {
       stopId: p.stopId,
       center: p.center,
