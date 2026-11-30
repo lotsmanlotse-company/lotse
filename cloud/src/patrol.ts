@@ -2,6 +2,7 @@
 // sends a short summary and starts watching on its own.
 
 import { berlinDate, parseUserTime } from "../../core/src/time.js";
+import { describeFilter, extractCategories, type Category } from "../../core/src/modes.js";
 
 export interface PatrolEnd {
   label: string;
@@ -17,6 +18,8 @@ export interface Patrol {
   from: PatrolEnd;
   to: PatrolEnd;
   lastFired?: string; // Berlin date of the last run
+  include?: Category[];
+  exclude?: Category[];
 }
 
 const DAY: Record<string, number> = { пн: 1, вт: 2, ср: 3, чт: 4, пт: 5, сб: 6, вс: 7 };
@@ -49,8 +52,9 @@ export function parseDays(text: string): { days: number[]; rest: string } {
   return { days: [...set].sort((a, b) => a - b), rest: rest.replace(/\s+/g, " ").trim() };
 }
 
-export function parsePatrol(text: string): { days: number[]; time: string; arriveBy: boolean; from: string; to: string } | string {
-  const { days, rest: r1 } = parseDays(text);
+export function parsePatrol(text: string): { days: number[]; time: string; arriveBy: boolean; from: string; to: string; include?: Category[]; exclude?: Category[] } | string {
+  const cats = extractCategories(text);
+  const { days, rest: r1 } = parseDays(cats.rest);
   const t = TIME_RE.exec(r1);
   if (!t) return "Нужно время: например <code>/daily пн-пт 7:40 дом → работа</code> или <code>/daily будни к 9:00 дом → универ</code>.";
   const h = Number(t[2]);
@@ -65,6 +69,8 @@ export function parsePatrol(text: string): { days: number[]; time: string; arriv
     arriveBy: /^к$/i.test(t[1] ?? ""),
     from: parts[0],
     to: parts[1],
+    ...(cats.include.length ? { include: cats.include } : {}),
+    ...(cats.exclude.length ? { exclude: cats.exclude } : {}),
   };
 }
 
@@ -109,5 +115,6 @@ export function describeDays(days: number[]): string {
 }
 
 export function describePatrol(p: Patrol): string {
-  return `${describeDays(p.days)} ${p.arriveBy ? "к " : ""}${p.time} · ${p.from.key ?? p.from.label} → ${p.to.key ?? p.to.label}`;
+  const f = describeFilter(p.include, p.exclude);
+  return `${describeDays(p.days)} ${p.arriveBy ? "к " : ""}${p.time} · ${p.from.key ?? p.from.label} → ${p.to.key ?? p.to.label}${f ? ` · ${f}` : ""}`;
 }

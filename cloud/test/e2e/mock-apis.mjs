@@ -57,7 +57,7 @@ createServer(async (req, res) => {
     const delta = Date.now() + 5 * 60000 - new Date(st.stopTimes[0].place.scheduledDeparture).getTime();
     const mv = (iso) => (iso ? new Date(new Date(iso).getTime() + delta).toISOString() : iso);
     for (const x of st.stopTimes) for (const k of ["arrival", "departure", "scheduledArrival", "scheduledDeparture"]) x.place[k] = mv(x.place[k]);
-    sent.push({ method: "transitous.stoptimes" });
+    sent.push({ method: "transitous.stoptimes", query: u.search });
     return json(st);
   }
   json({ error: "not found" }, 404);

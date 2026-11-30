@@ -185,7 +185,9 @@ function harness(now: number) {
   let ids = 0;
   const plan = planWithTrips();
   const tripShift: Record<string, number> = {};
+  const urls: string[] = [];
   setFetch(async (url) => {
+    urls.push(url);
     const u = new URL(url);
     if (u.pathname === "/api/v1/geocode") return new Response(coreFx("geocode-hbf.json"));
     if (u.pathname === "/api/v6/plan") return new Response(JSON.stringify(plan));
@@ -200,6 +202,7 @@ function harness(now: number) {
   const d: Deps = {
     tg: {
       send: async (chat, html, kb) => void sent.push({ chat, html, kb }),
+      edit: async (chat, msgId, html, kb) => void sent.push({ chat, html, kb, edited: msgId } as any),
       answer: async (_id, text) => void answers.push(text ?? ""),
       typing: async () => undefined,
       sendDocument: async (_chat, name, content) => void docs.push({ name, content }),
@@ -217,6 +220,7 @@ function harness(now: number) {
   return {
     d,
     sent,
+    urls,
     docs,
     obs,
     plan,
@@ -251,9 +255,9 @@ test("bot: route → watch → alerts → end-of-trip question", async () => {
   await handleUpdate(msg(42, "51.3017,12.3048 → Leipzig Hbf"), h.d);
   const route = h.sent.at(-1)!;
   assert.match(route.html, /2 пересадки/);
-  assert.equal(route.kb?.[0][0].callback_data, "w:id1:0");
+  assert.equal(route.kb?.[0][0].callback_data, "w:id2:0");
 
-  await handleUpdate(cb(42, "w:id1:0"), h.d);
+  await handleUpdate(cb(42, "w:id2:0"), h.d);
   assert.equal(h.answers.at(-1), "Слежу 👁");
   assert.match(h.sent.at(-1)!.html, /👁 Слежу: .*<b>65<\/b>/);
   assert.match(h.sent.at(-1)!.html, /Начну проверять сегодня в 20:29/);
@@ -275,10 +279,10 @@ test("bot: route → watch → alerts → end-of-trip question", async () => {
   assert.match(fresh, /теперь в <b>21:47<\/b>/);
   assert.match(fresh, /под угрозой/);
   const risky = h.sent.slice(before).find((s) => s.html.includes("под угрозой"))!;
-  assert.equal(risky.kb?.[0][0].callback_data, "alt:id2:2");
+  assert.equal(risky.kb?.[0][0].callback_data, "alt:id3:2");
 
   // Asking for an alternative re-plans from the transfer stop.
-  await handleUpdate(cb(42, "alt:id2:2"), h.d);
+  await handleUpdate(cb(42, "alt:id3:2"), h.d);
   assert.match(h.sent.at(-1)!.html, /Hauptbahnhof/);
 
   // After arrival (+5 min) the watch ends and asks how it went.
@@ -286,8 +290,8 @@ test("bot: route → watch → alerts → end-of-trip question", async () => {
   await tick(h.d);
   assert.match(h.sent.at(-1)!.html, /🏁 Поездка/);
   assert.equal((await h.d.store.list("watch:")).size, 0);
-  await handleUpdate(cb(42, "done:id2:ok"), h.d);
-  assert.equal(((await h.d.store.get("trip:id2")) as { result: string }).result, "ok");
+  await handleUpdate(cb(42, "done:id3:ok"), h.d);
+  assert.equal(((await h.d.store.get("trip:id3")) as { result: string }).result, "ok");
 });
 
 test("bot: board without DB keys says so instead of crashing", async () => {
@@ -301,7 +305,7 @@ test("bot: departures by stop name", async () => {
   const h = harness(new Date("2026-11-30T19:55:00Z").getTime());
   await handleUpdate(msg(7, "/start"), h.d);
   await handleUpdate(msg(7, "Leipzig Hbf"), h.d);
-  assert.match(h.sent.at(-1)!.html, /🚆 <b>S5X<\/b> → Gößnitz/);
+  assert.match(h.sent.at(-1)!.html, /🚈 <b>S5X<\/b> → Gößnitz/);
 });
 
 // ---------- places, patrols, data ----------
@@ -430,4 +434,43 @@ test("bot: /stats and /export", async () => {
   await handleUpdate(msg(5, "/export"), h.d);
   assert.equal(h.docs[0].name, "lotse-delays-2026-11-30.csv");
   assert.equal(h.docs[0].content.split("\n").length, 4);
+});
+
+// ---------- transport categories ----------
+
+test("commands: transport filters in messages and patrols", () => {
+  assert.deepEqual(parseIntent("Augustusplatz трамваи"), { kind: "departures", stop: "Augustusplatz", include: ["tram"] });
+  assert.deepEqual(parseIntent("/dep Hbf без автобусов"), { kind: "departures", stop: "Hbf", exclude: ["bus"] });
+  assert.deepEqual(parseIntent("Hbf → Messe только трамвай в 7:45"), { kind: "route", from: "Hbf", to: "Messe", time: "07:45", arriveBy: undefined, tomorrow: undefined, include: ["tram"] });
+  assert.deepEqual(parseIntent("домой без автобусов"), { kind: "goto", target: "дом", time: undefined, arriveBy: undefined, tomorrow: undefined, exclude: ["bus"] });
+  const p = parsePatrol("пн-пт 7:40 дом → работа только трамваи");
+  assert.ok(typeof p !== "string" && p.include?.[0] === "tram" && p.to === "работа");
+});
+
+test("bot: departures offer category buttons; a tap edits the message with the filter", async () => {
+  const h = harness(new Date("2026-11-30T19:55:00Z").getTime());
+  await handleUpdate(msg(5, "/start"), h.d);
+  await handleUpdate(msg(5, "Leipzig Hbf"), h.d);
+  const first = h.sent.at(-1)!;
+  const texts = first.kb!.flat().map((b) => b.text);
+  assert.deepEqual(texts, ["🚈 S-Bahn", "🚋 Трамваи", "🚌 Автобусы", "✓ Все"]);
+  const tram = first.kb!.flat().find((b) => b.text.includes("Трамваи"))!.callback_data;
+  await handleUpdate({ update_id: 3, callback_query: { id: "c", from: { id: 5 }, data: tram, message: { message_id: 77, date: 0, chat: { id: 5, type: "private" } } } }, h.d);
+  const edited = h.sent.at(-1)! as any;
+  assert.equal(edited.edited, 77);
+  assert.match(edited.html, /— отправления · только трамваи/);
+  assert.ok(edited.kb.flat().some((b: any) => b.text === "✓ 🚋 Трамваи"));
+  assert.equal(new URL(h.urls.at(-1)!).searchParams.get("mode"), "TRAM");
+});
+
+test("bot: route with «только трамвай» filters the router and shows category buttons", async () => {
+  const h = harness(new Date("2026-11-30T19:00:00Z").getTime());
+  await handleUpdate(msg(5, "/start"), h.d);
+  await handleUpdate(msg(5, "51.3017,12.3048 → Leipzig Hbf только трамвай"), h.d);
+  const plan = new URL(h.urls.find((u) => u.includes("/api/v6/plan"))!);
+  assert.equal(plan.searchParams.get("transitModes"), "TRAM");
+  const out = h.sent.at(-1)!;
+  assert.match(out.html, /· только трамваи/);
+  assert.equal(out.kb![0][0].text, "👁 Следить 1");
+  assert.deepEqual(out.kb!.slice(1).flat().map((b) => b.text), ["🚆 Поезда", "🚈 S-Bahn", "✓ 🚋 Трамваи", "🚌 Автобусы", "Все"]);
 });

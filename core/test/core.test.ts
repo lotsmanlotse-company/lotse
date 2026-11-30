@@ -146,3 +146,31 @@ test("fasta: broken elevators come first", () => {
   assert.equal(m.facilities[0].back_on, "2026-12-03");
   assert.equal(m.facilities[2].reason, undefined);
 });
+
+import { extractCategories, modesFor, categoryOfMode, describeFilter } from "../src/modes.js";
+
+test("modes: words → categories → MOTIS modes", () => {
+  assert.deepEqual(extractCategories("Augustusplatz трамваи"), { rest: "Augustusplatz", include: ["tram"], exclude: [] });
+  assert.deepEqual(extractCategories("Hbf → Messe только трамвай"), { rest: "Hbf → Messe", include: ["tram"], exclude: [] });
+  assert.deepEqual(extractCategories("Hbf → Halle без автобусов в 7:45"), { rest: "Hbf → Halle в 7:45", include: [], exclude: ["bus"] });
+  assert.deepEqual(extractCategories("Hbf только трамваи и автобусы"), { rest: "Hbf", include: ["tram", "bus"], exclude: [] });
+  assert.deepEqual(extractCategories("Leipzig Hbf поезда"), { rest: "Leipzig Hbf", include: ["train", "sbahn"], exclude: [] });
+  assert.deepEqual(extractCategories("Hbf s-bahn"), { rest: "Hbf", include: ["sbahn"], exclude: [] });
+  // Names that only look like categories stay untouched.
+  assert.deepEqual(extractCategories("Paunsdorf, Straßenbahnhof"), { rest: "Paunsdorf, Straßenbahnhof", include: [], exclude: [] });
+  assert.deepEqual(extractCategories("Busbahnhof"), { rest: "Busbahnhof", include: [], exclude: [] });
+  assert.deepEqual(extractCategories("трамваи"), { rest: "трамваи", include: [], exclude: [] });
+
+  assert.deepEqual(modesFor(["tram", "bus"]), ["TRAM", "BUS", "COACH"]);
+  assert.ok(!modesFor([], ["bus"])!.includes("BUS"));
+  assert.ok(modesFor([], ["bus"])!.includes("TRAM"));
+  assert.equal(modesFor(), undefined);
+  assert.equal(categoryOfMode("SUBURBAN"), "sbahn");
+  assert.equal(categoryOfMode("REGIONAL_RAIL"), "train");
+  assert.equal(describeFilter(["tram"]), "только трамваи");
+  assert.equal(describeFilter([], ["bus", "train"]), "без: автобусы, поезда");
+
+  const t = new Transitous(loadConfig({}));
+  assert.equal(new URL(t.planUrl({ from: "a", to: "b", walkingSpeedKmh: 5, transferBufferMin: 0, maxResults: 2, modes: ["TRAM", "BUS"] })).searchParams.get("transitModes"), "TRAM,BUS");
+  assert.equal(new URL(t.stopTimesUrl({ stopId: "x", n: 5, modes: ["SUBURBAN"] })).searchParams.get("mode"), "SUBURBAN");
+});

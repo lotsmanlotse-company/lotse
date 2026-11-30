@@ -12,7 +12,7 @@ type Lifts = ReturnType<typeof mapFacilities>;
 const MODE_ICON: Record<string, string> = {
   TRAM: "🚋",
   BUS: "🚌",
-  SUBURBAN: "🚆",
+  SUBURBAN: "🚈",
   REGIONAL_RAIL: "🚆",
   REGIONAL_FAST_RAIL: "🚆",
   RAIL: "🚆",
@@ -52,9 +52,12 @@ function shortStop(name: string): string {
   return name.replace(/^Leipzig,\s*/i, "").replace(/\s*\((Tram\/Bus|Tram|Bus)\)$/i, "");
 }
 
-export function formatRoute(fromLabel: string, toLabel: string, options: Itin[], source: string): string {
-  if (!options.length) return `Маршрутов от «${esc(fromLabel)}» до «${esc(toLabel)}» не нашёл. Попробуйте другое время или уточните места.`;
-  const lines: string[] = [`<b>${esc(shortStop(fromLabel))} → ${esc(shortStop(toLabel))}</b>`];
+export function formatRoute(fromLabel: string, toLabel: string, options: Itin[], source: string, filter?: string): string {
+  if (!options.length)
+    return filter
+      ? `<b>${esc(shortStop(fromLabel))} → ${esc(shortStop(toLabel))}</b> · ${esc(filter)}\nТак доехать не получится. Выберите другой транспорт кнопками ниже.`
+      : `Маршрутов от «${esc(fromLabel)}» до «${esc(toLabel)}» не нашёл. Попробуйте другое время или уточните места.`;
+  const lines: string[] = [`<b>${esc(shortStop(fromLabel))} → ${esc(shortStop(toLabel))}</b>${filter ? ` · ${esc(filter)}` : ""}`];
   options.forEach((o, i) => {
     const warn = o.tightest_transfer_min !== undefined && o.tightest_transfer_min < 3 ? ` ⚠️ пересадка ${o.tightest_transfer_min} мин` : "";
     const rt = o.realtime_coverage === "schedule_only" ? " · только расписание" : "";
@@ -76,9 +79,9 @@ export function formatRoute(fromLabel: string, toLabel: string, options: Itin[],
   return lines.join("\n");
 }
 
-export function formatDepartures(stopLabel: string, rows: StopRow[], source: string): string {
-  if (!rows.length) return `С «${esc(stopLabel)}» в ближайшее время ничего не уходит.`;
-  const lines = [`<b>${esc(shortStop(stopLabel))}</b> — отправления`];
+export function formatDepartures(stopLabel: string, rows: StopRow[], source: string, filter?: string): string {
+  if (!rows.length) return `С «${esc(stopLabel)}» в ближайшее время ничего не уходит${filter ? ` (${esc(filter)})` : ""}.`;
+  const lines = [`<b>${esc(shortStop(stopLabel))}</b> — отправления${filter ? ` · ${esc(filter)}` : ""}`];
   for (const r of rows) {
     const plat = r.platform ? ` · ${esc(r.platform)}` : "";
     const canc = r.cancelled ? " ❌" : "";

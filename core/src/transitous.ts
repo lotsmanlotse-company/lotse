@@ -144,6 +144,7 @@ export class Transitous {
       pedestrianSpeed: (p.walkingSpeedKmh / 3.6).toFixed(2),
       additionalTransferTime: p.transferBufferMin || undefined,
       pedestrianProfile: p.stepFree ? "WHEELCHAIR" : undefined,
+      transitModes: p.modes?.length ? p.modes.join(",") : undefined,
       numItineraries: p.maxResults,
       maxItineraries: p.maxResults,
       detailedTransfers: false,
@@ -171,9 +172,10 @@ export class Transitous {
     return requestJson<MotisItinerary>(this.tripUrl(tripId), this.cfg.userAgent);
   }
 
-  stopTimesUrl(p:{ stopId?: string; center?: string; time?: Date; n: number; arriveBy?: boolean }): string {
+  stopTimesUrl(p: StopTimesParams): string {
     return this.url("/api/v6/stoptimes", {
       stopId: p.stopId,
+      mode: p.modes?.length ? p.modes.join(",") : undefined,
       center: p.center,
       time: p.time?.toISOString(),
       arriveBy: p.arriveBy || undefined,
@@ -182,9 +184,18 @@ export class Transitous {
     });
   }
 
-  async stopTimes(p: { stopId?: string; center?: string; time?: Date; n: number; arriveBy?: boolean }): Promise<MotisStopTimesResponse> {
+  async stopTimes(p: StopTimesParams): Promise<MotisStopTimesResponse> {
     return requestJson<MotisStopTimesResponse>(this.stopTimesUrl(p), this.cfg.userAgent);
   }
+}
+
+export interface StopTimesParams {
+  stopId?: string;
+  center?: string;
+  time?: Date;
+  n: number;
+  arriveBy?: boolean;
+  modes?: string[];
 }
 
 export interface PlanParams {
@@ -196,6 +207,8 @@ export interface PlanParams {
   transferBufferMin: number;
   stepFree?: boolean;
   maxResults: number;
+  /** MOTIS transit modes to allow (see modes.ts); empty = all. */
+  modes?: string[];
 }
 
 // ---------- mappers: raw API → compact answer for Claude ----------

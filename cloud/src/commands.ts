@@ -1,11 +1,23 @@
 // Understands short messages typed on a phone. Pure functions — no network.
 
+import { extractCategories, type Category } from "../../core/src/modes.js";
+
+export interface Filter {
+  include?: Category[];
+  exclude?: Category[];
+}
+
+/** Only non-empty filter fields, so plain messages keep plain intents. */
+function filterOf(include: Category[], exclude: Category[]): Filter {
+  return { ...(include.length ? { include } : {}), ...(exclude.length ? { exclude } : {}) };
+}
+
 export type Intent =
   | { kind: "start" }
   | { kind: "help" }
-  | { kind: "route"; from: string; to: string; time?: string; arriveBy?: boolean; tomorrow?: boolean }
-  | { kind: "goto"; target: string; time?: string; arriveBy?: boolean; tomorrow?: boolean }
-  | { kind: "departures"; stop: string }
+  | ({ kind: "route"; from: string; to: string; time?: string; arriveBy?: boolean; tomorrow?: boolean } & Filter)
+  | ({ kind: "goto"; target: string; time?: string; arriveBy?: boolean; tomorrow?: boolean } & Filter)
+  | ({ kind: "departures"; stop: string } & Filter)
   | { kind: "board"; station: string }
   | { kind: "lifts"; station: string }
   | { kind: "watching" }
@@ -116,27 +128,34 @@ export function parseIntent(raw: string): Intent {
     return { kind: "track", stop: rest };
   }
 
-  if ((rest = stripCommand(text, "dep", "табло", "отправления", "abfahrt")) !== undefined) return rest ? { kind: "departures", stop: rest } : { kind: "help" };
+  if ((rest = stripCommand(text, "dep", "табло", "отправления", "abfahrt")) !== undefined) {
+    if (!rest) return { kind: "help" };
+    const c = extractCategories(rest);
+    return { kind: "departures", stop: c.rest || rest, ...filterOf(c.include, c.exclude) };
+  }
   if ((rest = stripCommand(text, "board", "поезда", "züge", "zuege")) !== undefined) return rest ? { kind: "board", station: rest } : { kind: "help" };
   if ((rest = stripCommand(text, "lift", "lifts", "лифты", "лифт", "aufzug")) !== undefined) return rest ? { kind: "lifts", station: rest } : { kind: "help" };
 
   let body = stripCommand(text, "route", "маршрут") ?? text;
   body = body.replace(/^(?:от|из|с|von|from)\s+/i, "");
+  const cats = extractCategories(body);
+  body = cats.rest;
+  const f = filterOf(cats.include, cats.exclude);
   const t = takeTime(body);
   body = t.body;
 
   const parts = body.split(ROUTE_SEP).map((p) => p.trim()).filter(Boolean);
-  if (parts.length === 2) return { kind: "route", from: parts[0], to: parts[1], time: t.time, arriveBy: t.arriveBy, tomorrow: t.tomorrow };
+  if (parts.length === 2) return { kind: "route", from: parts[0], to: parts[1], time: t.time, arriveBy: t.arriveBy, tomorrow: t.tomorrow, ...f };
 
   // "домой", "на работу к 9:00", "в Halle Hbf", "к Augustusplatz" — from where you are.
   if (parts.length === 1) {
     const one = parts[0];
     if (PLACE_SYNONYMS.some(([re]) => re.test(one.toLowerCase()))) {
-      return { kind: "goto", target: canonicalPlaceKey(one), time: t.time, arriveBy: t.arriveBy, tomorrow: t.tomorrow };
+      return { kind: "goto", target: canonicalPlaceKey(one), time: t.time, arriveBy: t.arriveBy, tomorrow: t.tomorrow, ...f };
     }
     const to = /^(?:в|во|на|к|ко|zu|zum|zur|nach)\s+(.+)$/i.exec(one);
-    if (to) return { kind: "goto", target: canonicalPlaceKey(to[1]), time: t.time, arriveBy: t.arriveBy, tomorrow: t.tomorrow };
-    if (!t.time && !text.startsWith("/")) return { kind: "departures", stop: one };
+    if (to) return { kind: "goto", target: canonicalPlaceKey(to[1]), time: t.time, arriveBy: t.arriveBy, tomorrow: t.tomorrow, ...f };
+    if (!t.time && !text.startsWith("/")) return { kind: "departures", stop: one, ...f };
   }
   return { kind: "unknown", text };
 }
@@ -149,6 +168,7 @@ export const HELP = [
   "<b>Мои места:</b> <code>/place дом Karl-Liebknecht-Str. 12</code> — потом просто <code>домой</code>, <code>на работу к 9:00</code>, <code>работа → дом</code>",
   "  📍 пришлите геопозицию — спрошу, куда ехать. <code>/places</code> — список",
   "<b>Отправления:</b> просто название остановки, например <code>Augustusplatz</code>",
+  "<b>Только нужный транспорт:</b> <code>Augustusplatz трамваи</code>, <code>Hbf → Halle только поезда</code>, <code>… без автобусов</code> — или кнопки 🚆 🚈 🚋 🚌 под ответом",
   "<b>Поезда DB:</b> <code>/board Leipzig Hbf</code> · <b>Лифты:</b> <code>/lift Leipzig Hbf</code>",
   "<b>Слежение:</b> кнопка «👁 Следить» под маршрутом. <code>/watching</code>, <code>/stop</code>",
   "<b>Утренний дозор:</b> <code>/daily пн-пт 7:40 дом → работа</code> или <code>/daily будни к 9:00 дом → универ</code> — сам проверю дорогу и начну следить. <code>/daily</code> — список",

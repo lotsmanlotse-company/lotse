@@ -58,6 +58,17 @@ export class Telegram {
     });
   }
 
+  edit(chatId: number, messageId: number, html: string, keyboard?: Keyboard): Promise<unknown> {
+    return this.call("editMessageText", {
+      chat_id: chatId,
+      message_id: messageId,
+      text: html,
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+      reply_markup: keyboard ? { inline_keyboard: keyboard } : undefined,
+    });
+  }
+
   answer(callbackId: string, text?: string): Promise<unknown> {
     return this.call("answerCallbackQuery", { callback_query_id: callbackId, text });
   }

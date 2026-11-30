@@ -1,7 +1,7 @@
 // Runtime configuration. Values come from environment variables that Claude Desktop
 // fills from the extension settings (manifest.json → user_config). Secrets never live in code.
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 export const REPO_URL = "https://github.com/lotsmanlotse-company/lotse";
 
 export interface Config {

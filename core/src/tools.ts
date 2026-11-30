@@ -9,6 +9,7 @@ import { HttpError } from "./http.js";
 import { resolvePlace } from "./places.js";
 import { clock, parseUserTime } from "./time.js";
 import { describeMatch, mapItinerary, mapStopTime, Transitous, TRANSITOUS_ATTRIBUTION } from "./transitous.js";
+import { CATEGORY_ORDER, describeFilter, modesFor, type Category } from "./modes.js";
 
 export const INSTRUCTIONS = `Lotse — помощник по общественному транспорту в Германии (пилот: Лейпциг).
 Правила ответа:
@@ -18,6 +19,7 @@ export const INSTRUCTIONS = `Lotse — помощник по обществен�
 - "tightest_transfer_min" — запас на самой короткой пересадке. Меньше 3 минут — предупреди о риске.
 - "realtime_coverage": "schedule_only" значит, что данных реального времени нет: только расписание.
 - Для поездов DB (пути, смена пути, отмены, сообщения) используй station_board; для трамваев и автобусов — departures.
+- Просят «только трамваи», «без автобусов» — передай only/except (train, sbahn, tram, bus, subway).
 - Если место распознано неоднозначно (есть "alternatives"), назови, что выбрано, и предложи уточнить.`;
 
 type Json = Record<string, unknown>;
@@ -42,6 +44,12 @@ function fail(err: unknown) {
 }
 
 const placeText = z.string().min(1).describe("Адрес, остановка или вокзал (как сказал человек), координаты «lat,lon» или stop id из find_place");
+const categoryList = z
+  .array(z.enum(CATEGORY_ORDER as [Category, ...Category[]]))
+  .optional();
+const onlyArg = categoryList.describe("Только эти виды транспорта: train (ICE/IC/RE/RB), sbahn (S-Bahn), tram, bus, subway (U-Bahn)");
+const exceptArg = categoryList.describe("Без этих видов транспорта (те же значения)");
+
 const timeText = z
   .string()
   .optional()
@@ -85,6 +93,8 @@ export function createServer(cfg: Config): McpServer {
         transfer_buffer_min: z.number().min(0).max(15).optional().describe("Доп. минуты на каждую пересадку"),
         step_free: z.boolean().optional().describe("Без лестниц (лифты, пандусы)"),
         max_results: z.number().int().min(1).max(6).optional().describe("Сколько вариантов (по умолчанию 3)"),
+        only: onlyArg,
+        except: exceptArg,
       },
       annotations: readOnly,
     },
@@ -101,6 +111,7 @@ export function createServer(cfg: Config): McpServer {
           transferBufferMin: a.transfer_buffer_min ?? cfg.transferBufferMin,
           stepFree: a.step_free,
           maxResults: a.max_results ?? 3,
+          modes: modesFor(a.only, a.except),
         });
         const now = new Date();
         const options = res.itineraries.map((it) => mapItinerary(it, now));
@@ -110,10 +121,15 @@ export function createServer(cfg: Config): McpServer {
             from: { understood_as: from.label, alternatives: from.alternatives },
             to: { understood_as: to.label, alternatives: to.alternatives },
             searched_for: time ? `${a.arrive_by ? "прибытие к" : "отправление с"} ${clock(time.toISOString())}` : "сейчас",
+            transport_filter: describeFilter(a.only, a.except),
             walking_speed_kmh: a.walking_speed_kmh ?? cfg.walkingSpeedKmh,
             walk_only_min: walkOnly ? Math.round(walkOnly.duration / 60) : undefined,
             options,
-            note: options.length ? undefined : "Маршрутов не найдено. Попробуйте другое время или уточните места.",
+            note: options.length
+              ? undefined
+              : a.only?.length || a.except?.length
+                ? "Маршрутов с таким транспортом нет. Попробуйте без фильтра или с другим видом транспорта."
+                : "Маршрутов не найдено. Попробуйте другое время или уточните места.",
           },
           TRANSITOUS_ATTRIBUTION,
         );
@@ -132,6 +148,8 @@ export function createServer(cfg: Config): McpServer {
         stop: placeText,
         time: timeText,
         count: z.number().int().min(1).max(30).optional().describe("Сколько отправлений (по умолчанию 10)"),
+        only: onlyArg,
+        except: exceptArg,
       },
       annotations: readOnly,
     },
@@ -143,10 +161,11 @@ export function createServer(cfg: Config): McpServer {
           center: place.lat !== undefined ? `${place.lat},${place.lon}` : undefined,
           time: parseUserTime(a.time),
           n: a.count ?? 10,
+          modes: modesFor(a.only, a.except),
         });
         const now = new Date();
         return ok(
-          { stop: place.label, alternatives: place.alternatives, departures: res.stopTimes.map((s) => mapStopTime(s, now)) },
+          { stop: place.label, alternatives: place.alternatives, transport_filter: describeFilter(a.only, a.except), departures: res.stopTimes.map((s) => mapStopTime(s, now)) },
           TRANSITOUS_ATTRIBUTION,
         );
       } catch (e) {

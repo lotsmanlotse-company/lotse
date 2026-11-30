@@ -113,3 +113,15 @@ test("elevators without keys fails fast, before any network call", async () => {
   assert.match(r.content[0].text, /Ключи DB API не заданы/);
   assert.equal(calls.length, 0);
 });
+
+test("plan_trip and departures pass transport filters", async () => {
+  calls.length = 0;
+  const client = await connect();
+  await client.callTool({ name: "plan_trip", arguments: { from: "51.3,12.3", to: "Leipzig Hbf", only: ["tram"] } });
+  const r: any = await client.callTool({ name: "departures", arguments: { stop: "Leipzig Hbf", except: ["bus"] } });
+  assert.equal(JSON.parse(r.content[0].text).transport_filter, "без: автобусы");
+  const plan = new URL(calls.find((c) => c.url.includes("/api/v6/plan"))!.url);
+  assert.equal(plan.searchParams.get("transitModes"), "TRAM");
+  const st = new URL(calls.find((c) => c.url.includes("/api/v6/stoptimes"))!.url);
+  assert.ok(!st.searchParams.get("mode")!.split(",").includes("BUS"));
+});

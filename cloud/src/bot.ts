@@ -7,7 +7,8 @@ import { HttpError } from "../../core/src/http.js";
 import { resolvePlace, type ResolvedPlace } from "../../core/src/places.js";
 import { berlinDate, clock, parseUserTime } from "../../core/src/time.js";
 import { mapItinerary, mapStopTime, TRANSITOUS_ATTRIBUTION, type MotisItinerary, type Transitous } from "../../core/src/transitous.js";
-import { HELP, matchSavedKey, parseIntent, type Intent } from "./commands.js";
+import { HELP, matchSavedKey, parseIntent, type Filter, type Intent } from "./commands.js";
+import { CATEGORIES, categoryOfMode, CATEGORY_ORDER, describeFilter, isCategory, modesFor, type Category } from "../../core/src/modes.js";
 import { formatBoard, formatDepartures, formatLifts, formatRoute, icon, when } from "./format.js";
 import { formatStats, inActiveHours, plural, MAX_TRACKED, nextSample, obsFromStopTimes, SAMPLE_EVERY_MS, toCsv, type Obs, type ObsStore, type TrackedStop } from "./obs.js";
 import { describePatrol, dueRun, nextFire, parsePatrol, type Patrol, type PatrolEnd } from "./patrol.js";
@@ -23,6 +24,7 @@ export interface Store {
 
 export interface TgLike {
   send(chatId: number, html: string, keyboard?: Keyboard): Promise<unknown>;
+  edit(chatId: number, messageId: number, html: string, keyboard?: Keyboard): Promise<unknown>;
   answer(callbackId: string, text?: string): Promise<unknown>;
   typing(chatId: number): Promise<unknown>;
   sendDocument(chatId: number, filename: string, content: string, caption?: string): Promise<unknown>;
@@ -79,7 +81,26 @@ interface LastLocation {
   at: number;
 }
 
+type Query =
+  | { kind: "dep"; stopId?: string; center?: string; label: string; present: Category[]; savedAt: number }
+  | { kind: "route"; from: { value: string; label: string }; to: { value: string; label: string }; t: Pending | Record<string, never>; savedAt: number };
+
 const PLAN_TTL = 6 * 3600_000;
+const MAIN_CATS: Category[] = ["train", "sbahn", "tram", "bus"];
+
+/** Buttons that re-ask the same question with one kind of transport. */
+function filterRows(qid: string, cats: Category[], active?: Category): Keyboard {
+  const btns = cats.map((c) => ({ text: `${active === c ? "✓ " : ""}${CATEGORIES[c].icon} ${CATEGORIES[c].label}`, callback_data: `f:${qid}:${c}` }));
+  btns.push({ text: `${active ? "" : "✓ "}Все`, callback_data: `f:${qid}:all` });
+  const rows: Keyboard = [];
+  for (let i = 0; i < btns.length; i += 3) rows.push(btns.slice(i, i + 3));
+  return rows;
+}
+
+async function reply(d: Deps, chatId: number, html: string, kb?: Keyboard, editId?: number): Promise<void> {
+  if (editId !== undefined) await d.tg.edit(chatId, editId, html, kb);
+  else await d.tg.send(chatId, html, kb);
+}
 const LOCATION_TTL = 30 * 60_000;
 const short = (s: string) => s.replace(/^Leipzig,\s*/i, "").replace(/\s*\((Tram\/Bus|Tram|Bus)\)$/i, "");
 
@@ -98,7 +119,7 @@ export async function handleUpdate(u: TgUpdate, d: Deps): Promise<void> {
   if (owner !== chatId) return;
 
   try {
-    if (u.callback_query) return await onCallback(u.callback_query.id, u.callback_query.data ?? "", chatId, d);
+    if (u.callback_query) return await onCallback(u.callback_query.id, u.callback_query.data ?? "", chatId, d, u.callback_query.message?.message_id);
     if (u.message?.location) return await onLocation(u.message.location.latitude, u.message.location.longitude, chatId, d);
     const text = u.message?.text;
     if (!text) return;
@@ -119,8 +140,10 @@ export async function tick(d: Deps): Promise<void> {
   next = Math.min(next, await tickSampling(d, now));
 
   // Housekeeping: forget route suggestions older than 6 hours.
-  const plans = await d.store.list<SavedPlan>("plan:");
-  for (const [k, p] of plans) if (now - p.savedAt > PLAN_TTL) await d.store.delete(k);
+  for (const prefix of ["plan:", "q:"]) {
+    const items = await d.store.list<{ savedAt: number }>(prefix);
+    for (const [k, p] of items) if (now - p.savedAt > PLAN_TTL) await d.store.delete(k);
+  }
 
   if (Number.isFinite(next)) await d.setAlarm(next);
 }
@@ -173,6 +196,9 @@ async function routeAndSend(
   from: { value: string; label: string },
   to: { value: string; label: string },
   t: { time?: string; arriveBy?: boolean; tomorrow?: boolean },
+  f: Filter = {},
+  editId?: number,
+  qid?: string,
 ): Promise<void> {
   const now = new Date(d.now());
   const res = await d.tr.plan({
@@ -183,18 +209,52 @@ async function routeAndSend(
     walkingSpeedKmh: d.cfg.walkingSpeedKmh,
     transferBufferMin: d.cfg.transferBufferMin,
     maxResults: 3,
+    modes: modesFor(f.include, f.exclude),
   });
-  await sendPlan(chatId, d, res.itineraries.slice(0, 3), from.label, to.label, to.value, now);
+  const id = qid ?? d.newId();
+  if (!qid) {
+    const pend: Pending | Record<string, never> = t.time || t.tomorrow || t.arriveBy ? { target: "", time: t.time, arriveBy: t.arriveBy, tomorrow: t.tomorrow, at: 0 } : {};
+    await d.store.put(`q:${id}`, { kind: "route", from, to, t: pend, savedAt: d.now() } satisfies Query);
+  }
+  const active = f.include?.length === 1 ? f.include[0] : undefined;
+  await sendPlan(chatId, d, res.itineraries.slice(0, 3), from.label, to.label, to.value, now, { qid: id, active, label: describeFilter(f.include, f.exclude) }, editId);
 }
 
-async function sendPlan(chatId: number, d: Deps, allIts: MotisItinerary[], fromLabel: string, toLabel: string, toPlace: string, now: Date): Promise<void> {
+async function sendPlan(
+  chatId: number,
+  d: Deps,
+  allIts: MotisItinerary[],
+  fromLabel: string,
+  toLabel: string,
+  toPlace: string,
+  now: Date,
+  filter?: { qid: string; active?: Category; label?: string },
+  editId?: number,
+): Promise<void> {
   const its = nearOptions(allIts);
   const options = its.map((it) => mapItinerary(it, now));
   const pid = d.newId();
   const title = `${short(fromLabel)} → ${short(toLabel)}`;
   if (its.length) await d.store.put(`plan:${pid}`, { itineraries: its, title, toPlace, savedAt: d.now() } satisfies SavedPlan);
-  const keyboard: Keyboard | undefined = its.length ? [its.map((_, i) => ({ text: `👁 Следить ${i + 1}`, callback_data: `w:${pid}:${i}` }))] : undefined;
-  await d.tg.send(chatId, formatRoute(fromLabel, toLabel, options, `${TRANSITOUS_ATTRIBUTION}, ${clock(now.toISOString())}`), keyboard);
+  const keyboard: Keyboard = its.length ? [its.map((_, i) => ({ text: `👁 Следить ${i + 1}`, callback_data: `w:${pid}:${i}` }))] : [];
+  if (filter) keyboard.push(...filterRows(filter.qid, MAIN_CATS, filter.active));
+  await reply(d, chatId, formatRoute(fromLabel, toLabel, options, `${TRANSITOUS_ATTRIBUTION}, ${clock(now.toISOString())}`, filter?.label), keyboard.length ? keyboard : undefined, editId);
+}
+
+async function departuresAndSend(chatId: number, d: Deps, q: Extract<Query, { kind: "dep" }>, qid: string | undefined, f: Filter = {}, editId?: number): Promise<void> {
+  const now = new Date(d.now());
+  const res = await d.tr.stopTimes({ stopId: q.stopId, center: q.center, n: 10, modes: modesFor(f.include, f.exclude) });
+  await d.obs.upsert(obsFromStopTimes(res.stopTimes, d.now()));
+  const id = qid ?? d.newId();
+  if (!qid) {
+    // Buttons offer only the kinds of transport that actually stop here.
+    const seen = new Set(res.stopTimes.map((s) => categoryOfMode(s.mode)).filter((c): c is Category => !!c));
+    q.present = f.include?.length || f.exclude?.length ? CATEGORY_ORDER.filter((c) => c !== "subway") : CATEGORY_ORDER.filter((c) => seen.has(c));
+    await d.store.put(`q:${id}`, q);
+  }
+  const active = f.include?.length === 1 ? f.include[0] : undefined;
+  const kb = q.present.length > 1 || active ? filterRows(id, q.present, active) : undefined;
+  await reply(d, chatId, formatDepartures(q.label, res.stopTimes.map((s) => mapStopTime(s, now)), `${TRANSITOUS_ATTRIBUTION}, ${clock(now.toISOString())}`, describeFilter(f.include, f.exclude)), kb, editId);
 }
 
 async function startWatch(d: Deps, it: MotisItinerary, chatId: number, title: string, toPlace: string, trackStops = false): Promise<Watch | undefined> {
@@ -242,7 +302,7 @@ async function onIntent(intent: Intent, chatId: number, d: Deps): Promise<void> 
     case "route": {
       await d.tg.typing(chatId);
       const [from, to] = await Promise.all([resolveAny(d, intent.from), resolveAny(d, intent.to)]);
-      await routeAndSend(chatId, d, { value: from.routerValue, label: from.label }, { value: to.routerValue, label: to.label }, intent);
+      await routeAndSend(chatId, d, { value: from.routerValue, label: from.label }, { value: to.routerValue, label: to.label }, intent, intent);
       return;
     }
 
@@ -258,7 +318,7 @@ async function onIntent(intent: Intent, chatId: number, d: Deps): Promise<void> 
       const to = target ? { value: target.value, label: target.key } : await resolvePlace(d.tr, intent.target).then((p) => ({ value: p.routerValue, label: p.label }));
       if (loc && d.now() - loc.at < LOCATION_TTL) {
         await d.tg.typing(chatId);
-        await routeAndSend(chatId, d, { value: `${loc.lat},${loc.lon}`, label: "📍 здесь" }, to, intent);
+        await routeAndSend(chatId, d, { value: `${loc.lat},${loc.lon}`, label: "📍 здесь" }, to, intent, intent);
         return;
       }
       await d.store.put("pending", { target: to.value + "|" + to.label, time: intent.time, arriveBy: intent.arriveBy, tomorrow: intent.tomorrow, at: d.now() } satisfies Pending);
@@ -274,9 +334,7 @@ async function onIntent(intent: Intent, chatId: number, d: Deps): Promise<void> 
     case "departures": {
       await d.tg.typing(chatId);
       const p = await resolvePlace(d.tr, intent.stop, { stopsOnly: true });
-      const res = await d.tr.stopTimes({ stopId: p.stopId, center: p.lat !== undefined ? `${p.lat},${p.lon}` : undefined, n: 10 });
-      await d.obs.upsert(obsFromStopTimes(res.stopTimes, d.now()));
-      await d.tg.send(chatId, formatDepartures(p.label, res.stopTimes.map((s) => mapStopTime(s, now)), `${TRANSITOUS_ATTRIBUTION}, ${clock(now.toISOString())}`));
+      await departuresAndSend(chatId, d, { kind: "dep", stopId: p.stopId, center: p.lat !== undefined ? `${p.lat},${p.lon}` : undefined, label: p.label, present: [], savedAt: d.now() }, undefined, intent);
       return;
     }
     case "board": {
@@ -356,7 +414,7 @@ async function onIntent(intent: Intent, chatId: number, d: Deps): Promise<void> 
       await d.tg.typing(chatId);
       const [f, t] = await Promise.all([resolveAny(d, parsed.from), resolveAny(d, parsed.to)]);
       const end = (r: ResolvedPlace & { key?: string }): PatrolEnd => ({ label: r.label, value: r.routerValue, key: r.key });
-      const p: Patrol = { id: d.newId(), days: parsed.days, time: parsed.time, arriveBy: parsed.arriveBy, from: end(f), to: end(t) };
+      const p: Patrol = { id: d.newId(), days: parsed.days, time: parsed.time, arriveBy: parsed.arriveBy, from: end(f), to: end(t), include: parsed.include, exclude: parsed.exclude };
       const list = (await d.store.get<Patrol[]>("patrols")) ?? [];
       list.push(p);
       await d.store.put("patrols", list);
@@ -464,7 +522,7 @@ async function onLocation(lat: number, lon: number, chatId: number, d: Deps): Pr
 
 // ---------- buttons ----------
 
-async function onCallback(cbId: string, data: string, chatId: number, d: Deps): Promise<void> {
+async function onCallback(cbId: string, data: string, chatId: number, d: Deps, msgId?: number): Promise<void> {
   const [kind, id, arg] = data.split(":");
   if (kind === "w") {
     const plan = await d.store.get<SavedPlan>(`plan:${id}`);
@@ -484,6 +542,18 @@ async function onCallback(cbId: string, data: string, chatId: number, d: Deps): 
     await d.tg.send(chatId, `👁 Слежу: ${describeWatch(w)}\n${whenText} Напишу, если что-то изменится, и когда пора выходить.`, [
       [{ text: "✖️ Не следить", callback_data: `unw:${w.id}` }],
     ]);
+    return;
+  }
+  if (kind === "f") {
+    const q = await d.store.get<Query>(`q:${id}`);
+    if (!q) {
+      await d.tg.answer(cbId, "Запрос устарел — спросите заново.");
+      return;
+    }
+    const f: Filter = arg && arg !== "all" && isCategory(arg) ? { include: [arg] } : {};
+    await d.tg.answer(cbId, f.include ? CATEGORIES[f.include[0]].label : "Все виды транспорта");
+    if (q.kind === "dep") await departuresAndSend(chatId, d, q, id, f, msgId);
+    else await routeAndSend(chatId, d, q.from, q.to, q.t, f, msgId, id);
     return;
   }
   if (kind === "unw") {
@@ -616,6 +686,7 @@ async function tickPatrols(d: Deps, now: number, chatId: number): Promise<number
           walkingSpeedKmh: d.cfg.walkingSpeedKmh,
           transferBufferMin: d.cfg.transferBufferMin,
           maxResults: 4,
+          modes: modesFor(p.include, p.exclude),
         });
         const best = pickOption(res.itineraries, run.target, p.arriveBy);
         const title = `${p.from.key ?? short(p.from.label)} → ${p.to.key ?? short(p.to.label)}`;
