@@ -18,7 +18,11 @@ Claude writes all code. Talk to the owner in Russian, plain words, short answers
   split into "owner" and "guest without storage".
 - **Message style «B — главное сверху»** (chosen 30.11.2026): first the action ("🚶 Выходите через
   9 мин"), then vehicle + time + status dot (🟢 вовремя · 🟡 +1–2 · 🔴 +3 · ⚪️ без данных · ❌ отменён),
-  then arrival; details in an expandable quote; boards count down minutes; alerts are one bold line.
+  then arrival; details in an expandable quote; boards count down minutes.
+- **Alerts explain and calm** (owner, 30.11.2026): bold headline (what happened) → what it means for
+  this trip (new leave time, arrival, transfer margin) → 👉 what to do → for a cancelled vehicle or a
+  change at risk the bot finds a «План Б» itself and offers «👁 Следить за Планом Б». Never contradict
+  between messages (no "успеваете" while a change is at risk).
   Formatters live in `cloud/src/format.ts` — new messages follow the same style.
 - **No invented data.** Times, lines, platforms come only from API answers, with source and time.
 - **Secrets never in the repo or chat.** Keys live in Claude Desktop extension settings (core)

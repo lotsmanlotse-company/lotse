@@ -8,6 +8,17 @@ const fx = (n) => readFileSync(new URL(`../../../core/test/fixtures/${n}`, impor
 const plan = JSON.parse(fx("plan-two-changes.json"));
 let n = 0;
 for (const l of plan.itineraries[0].legs) if (l.mode !== "WALK") l.tripId = `trip-${++n}`;
+// Move the recorded trip so it starts 30 minutes from now — alerts can then be tested at any hour.
+const TIME_KEY = /(Time|departure|arrival|Departure|Arrival)$/;
+function shiftAll(o, delta) {
+  if (Array.isArray(o)) return o.forEach((x) => shiftAll(x, delta));
+  if (o && typeof o === "object")
+    for (const [k, v] of Object.entries(o)) {
+      if (typeof v === "string" && TIME_KEY.test(k) && /^\d{4}-\d{2}-\d{2}T/.test(v)) o[k] = new Date(new Date(v).getTime() + delta).toISOString();
+      else shiftAll(v, delta);
+    }
+}
+shiftAll(plan, Date.now() + 30 * 60000 - new Date(plan.itineraries[0].startTime).getTime());
 const shift = { "trip-2": 9 };
 const cancelled = new Set((process.env.MOCK_CANCEL ?? "").split(",").filter(Boolean));
 const sent = [];

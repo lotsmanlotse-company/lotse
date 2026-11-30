@@ -114,15 +114,35 @@ test("watch: walking, slack, leave reminder, delay and platform alerts", () => {
   assert.equal(alerts.length, 0);
   alerts = evaluate(w, new Date("2026-11-30T20:12:00Z").getTime());
   assert.equal(alerts.length, 1);
-  assert.equal(alerts[0].html, "🚶 <b>Пора выходить</b> — 🚌 <b>65</b> → (+) Bus&gt; Markranstädt в <b>21:22</b>, Wasserturmweg · идти 8 мин");
+  assert.equal(
+    alerts[0].html,
+    [
+      "🚶 <b>Пора выходить</b>",
+      "🚌 <b>65</b> → (+) Bus&gt; Markranstädt уходит в <b>21:22</b> с Wasserturmweg.",
+      "Идти 8 мин — с запасом 2 мин.",
+      "Идёт по расписанию.",
+      "🏁 Приедете примерно в <b>22:36</b>.",
+      "🔁 Пересадку успеваете: запас 6 мин в Schönauer/Ratzelstr.",
+    ].join("\n"),
+  );
 
-  // Tram 1 now 3 min late and moved to another track.
+  // Tram 1 now 3 min late and moved to another track (bus already on its way → it is a change).
   applyTrip(w, 1, tripAnswer(itin, "trip-2", 3, { track: "2" }));
   w.legs[1].notifiedTrack = "1";
   alerts = evaluate(w, new Date("2026-11-30T20:15:00Z").getTime());
   assert.equal(alerts.length, 2);
-  assert.equal(alerts[0].html, "🔴 <b>1 +3 мин</b> — теперь в <b>21:41</b> с Schönauer/Ratzelstr.");
-  assert.equal(alerts[1].html, "🔀 <b>1: путь 2</b> (был 1) · 21:41, Schönauer/Ratzelstr.");
+  assert.equal(
+    alerts[0].html,
+    [
+      "🔴 <b>Трамвай 1 опаздывает на 3 мин</b>",
+      "Отправление с Schönauer/Ratzelstr.: <b>21:41</b> вместо 21:38.",
+      "👉 Это ваша пересадка — времени на неё стало больше.",
+      "🏁 Приедете примерно в <b>22:36</b>.",
+      "🔁 Пересадку успеваете: запас 6 мин в Hauptbahnhof.",
+      "Я слежу дальше и напишу, если что-то изменится.",
+    ].join("\n"),
+  );
+  assert.match(alerts[1].html, /^🔀 <b>Трамвай 1: другой путь — 2 вместо 1<\/b>\nОтправление с Schönauer\/Ratzelstr\. в <b>21:41<\/b> \(опоздание 3 мин\)\.\n👉 Идите сразу к пути <b>2<\/b>/);
   // Same state again → nothing new.
   assert.equal(evaluate(w, new Date("2026-11-30T20:16:00Z").getTime()).length, 0);
 });
@@ -134,10 +154,24 @@ test("watch: transfer at risk, then recovered; cancellation offers alternative",
   // Tram 1 arrives Hbf 22:03 (+0); tram 16 leaves 22:17; walk 5 → slack 9. Make tram 1 late by 9 → slack 0.
   applyTrip(w, 1, tripAnswer(itin, "trip-2", 9));
   let alerts = evaluate(w, new Date("2026-11-30T20:40:00Z").getTime());
-  const risk = alerts.find((a) => a.html.includes("не успевает"))!;
+  const risk = alerts.find((a) => a.html.includes("под угрозой</b>"))!;
   assert.ok(risk, JSON.stringify(alerts));
-  assert.equal(risk.html, "🔴 <b>Пересадка не успевает</b> — запас 0 мин в Hauptbahnhof: 1 прибывает в 22:12, 16 уходит в 22:17, идти 5 мин");
+  // The delay message for tram 1 must not say "all fine" while the next change is at risk.
+  const late = alerts.find((a) => a.html.startsWith("🔴 <b>Трамвай 1 опаздывает"))!;
+  assert.match(late.html, /⚠️ Под угрозой пересадка в Hauptbahnhof: запас 0 мин\./);
+  assert.match(late.html, /🏁 Если пересадка получится — приедете в <b>22:36<\/b>\./);
+  assert.ok(!late.html.includes("успеваете"));
+  assert.equal(
+    risk.html,
+    [
+      "⚠️ <b>Пересадка в Hauptbahnhof под угрозой</b>",
+      "Трамвай 1 прибудет в <b>22:12</b>, трамвай 16 уходит в <b>22:17</b>, идти 5 мин — запаса нет.",
+      "👉 <b>План А:</b> выходите первым и сразу идите к трамваю 16 — шанс успеть есть.",
+      "Если не получится — ищу План Б:",
+    ].join("\n"),
+  );
   assert.equal(risk.altFromLeg, 2);
+  assert.deepEqual(risk.planB, { fromStopId: "de-DELFI_de:14713:13000::02", fromName: "Leipzig, Hauptbahnhof (Tram/Bus)", at: "2026-11-30T21:12:00.000Z", legIdx: 2 });
   applyTrip(w, 1, tripAnswer(itin, "trip-2", 2));
   alerts = evaluate(w, new Date("2026-11-30T20:41:00Z").getTime());
   assert.ok(alerts.some((a) => a.html.includes("снова успевает")));
@@ -145,8 +179,9 @@ test("watch: transfer at risk, then recovered; cancellation offers alternative",
   applyTrip(w, 2, tripAnswer(itin, "trip-3", 0, { cancelled: true }));
   alerts = evaluate(w, new Date("2026-11-30T20:42:00Z").getTime());
   const canc = alerts.find((a) => a.html.includes("отменён"))!;
-  assert.equal(canc.html, "❌ <b>16 отменён</b> — 22:17, Hauptbahnhof. Запасной вариант ↓");
+  assert.equal(canc.html, "❌ <b>Трамвай 16 в 22:17 отменён</b>\nОстановка: Hauptbahnhof.\nНе переживайте — ищу, как доехать иначе.");
   assert.equal(canc.altFromLeg, 2);
+  assert.equal(canc.planB?.fromStopId, "de-DELFI_de:14713:13000::01");
 });
 
 // ---------- whole bot flow ----------
@@ -274,15 +309,26 @@ test("bot: route → watch → alerts → end-of-trip question", async () => {
 
   // Tram 1 picks up 9 minutes of delay → the change at Hbf is at risk.
   h.tripShift["trip-2"] = 9;
+  const wBackup = await h.d.store.get("watch:id3");
   h.setNow(new Date("2026-11-30T20:30:00Z").getTime());
   const before = h.sent.length;
   await tick(h.d);
   const fresh = h.sent.slice(before).map((s) => s.html).join("\n");
-  assert.match(fresh, /🔴 <b>1 \+9 мин<\/b> — теперь в <b>21:47<\/b>/);
-  assert.match(fresh, /Пересадка не успевает/);
-  const risky = h.sent.slice(before).find((s) => s.html.includes("не успевает"))!;
-  assert.equal(risky.kb?.[0][0].callback_data, "alt:id3:2");
-
+  assert.match(fresh, /🔴 <b>Трамвай 1 опаздывает на 9 мин<\/b>\nОтправление с Schönauer\/Ratzelstr\.: <b>21:47<\/b> вместо 21:38\./);
+  const risky = h.sent.slice(before).find((s) => s.html.includes("под угрозой"))!;
+  assert.match(risky.html, /👉 <b>План Б:<\/b> /);
+  assert.match(risky.html, /Нажмите «👁 Следить за Планом Б»/);
+  assert.match(risky.kb![0][0].callback_data, /^sw:id\d+:id3$/);
+  assert.equal(risky.kb![1][0].callback_data, "alt:id3:2");
+  // Switching to plan B replaces the watch.
+  await handleUpdate(cb(42, risky.kb![0][0].callback_data), h.d);
+  assert.match(h.sent.at(-1)!.html, /👁 <b>Слежу за Планом Б<\/b>/);
+  const watches = [...(await h.d.store.list<{ id: string }>("watch:")).values()];
+  assert.equal(watches.length, 1);
+  assert.notEqual(watches[0].id, "id3");
+  // Put the original watch back for the rest of the story.
+  for (const k of (await h.d.store.list("watch:")).keys()) await h.d.store.delete(k);
+  await h.d.store.put("watch:id3", wBackup);
   // Asking for an alternative re-plans from the transfer stop.
   await handleUpdate(cb(42, "alt:id3:2"), h.d);
   assert.match(h.sent.at(-1)!.html, /Hauptbahnhof/);

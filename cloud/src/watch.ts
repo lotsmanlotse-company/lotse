@@ -46,6 +46,8 @@ export interface Alert {
   html: string;
   /** Offer a "find alternative" button starting at this leg. */
   altFromLeg?: number;
+  /** Ask the bot to look for a plan B from this stop at this time and add it to the message. */
+  planB?: { fromStopId: string; fromName: string; at: string; legIdx: number };
 }
 
 const MIN = 60_000;
@@ -142,35 +144,118 @@ function legTitle(l: WatchLeg): string {
   return `${icon(l.mode)} <b>${esc(l.line)}</b>${l.headsign ? ` → ${esc(l.headsign)}` : ""}`;
 }
 
-/** Compare what we know now with what the user was told; return messages to send (style B: one bold line). */
+const NOUNS: Record<string, [string, string]> = {
+  TRAM: ["трамвай", "трамваю"],
+  BUS: ["автобус", "автобусу"],
+  COACH: ["автобус", "автобусу"],
+  SUBWAY: ["поезд U-Bahn", "поезду U-Bahn"],
+};
+
+/** "Трамвай 11" / "трамваю 11" / "поезд S3" — so sentences read naturally. */
+export function vehicle(l: { mode: string; line: string }, opts: { dative?: boolean; lower?: boolean } = {}): string {
+  const [nom, dat] = NOUNS[l.mode] ?? ["поезд", "поезду"];
+  const noun = opts.dative ? dat : nom;
+  const word = opts.lower ? noun : noun[0].toUpperCase() + noun.slice(1);
+  return `${word} ${l.line}`;
+}
+
+/** Ends a sentence without doubling a dot that is already part of a name ("Ratzelstr."). */
+const sentence = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`);
+
+function arrivalLine(w: Watch, now: number): string {
+  const last = w.legs[w.legs.length - 1];
+  if (!last) return "";
+  if (slacks(w, now).some((x) => x.slack < 1)) return `🏁 Если пересадка получится — приедете в <b>${esc(clock(last.arr))}</b>.`;
+  const shift = mins(last.schedArr, last.arr);
+  return `🏁 Приедете примерно в <b>${esc(clock(last.arr))}</b>${shift > 0 ? ` (по плану было ${esc(clock(last.schedArr))})` : ""}.`;
+}
+
+/** Margin at every change still ahead: [{i, slack}]. */
+function slacks(w: Watch, now: number): { i: number; slack: number }[] {
+  const out: { i: number; slack: number }[] = [];
+  for (let i = 1; i < w.legs.length; i++) {
+    const prev = w.legs[i - 1];
+    const next = w.legs[i];
+    if (prev.cancelled || next.cancelled || new Date(next.dep).getTime() < now) continue;
+    out.push({ i, slack: mins(prev.arr, next.dep) - (w.walkBefore[i] ?? 0) });
+  }
+  return out;
+}
+
+function transferLine(w: Watch, now: number): string | undefined {
+  const s = slacks(w, now);
+  if (!s.length) return undefined;
+  const worst = s.reduce((a, b) => (b.slack < a.slack ? b : a));
+  const where = shortName(w.legs[worst.i].fromName);
+  if (worst.slack < 1) return `⚠️ Под угрозой пересадка в ${esc(where)}: запас ${Math.max(worst.slack, 0)} мин.`;
+  return worst.slack >= 3
+    ? sentence(`🔁 Пересадку успеваете: запас ${worst.slack} мин в ${esc(where)}`)
+    : `🔁 Пересадка в ${esc(where)} впритык: запас ${worst.slack} мин — идите без остановок.`;
+}
+
+const CALM = "Я слежу дальше и напишу, если что-то изменится.";
+
+/** Compare what we know now with what the person was told. Each alert says what happened,
+ *  what it means for this trip and what to do — calmly, so nobody has to guess. */
 export function evaluate(w: Watch, now: number): Alert[] {
   const out: Alert[] = [];
   const walk0 = w.walkBefore[0] ?? 0;
   const leaveAtOf = (dep: string) => new Date(new Date(dep).getTime() - (walk0 + 2) * MIN).toISOString();
+
   w.legs.forEach((l, i) => {
     const depT = new Date(l.dep).getTime();
     if (depT + MIN < now) return; // already gone
+    const v = vehicle(l);
+    const stop = esc(shortName(l.fromName));
+
     if (l.cancelled && !l.notifiedCancel) {
       l.notifiedCancel = true;
-      out.push({ html: `❌ <b>${esc(l.line)} отменён</b> — ${esc(clock(l.schedDep))}, ${esc(shortName(l.fromName))}. Запасной вариант ↓`, altFromLeg: i });
+      out.push({
+        html: [`❌ <b>${esc(v)} в ${esc(clock(l.schedDep))} отменён</b>`, sentence(`Остановка: ${stop}`), "Не переживайте — ищу, как доехать иначе."].join("\n"),
+        altFromLeg: i,
+        planB: { fromStopId: l.fromStopId, fromName: l.fromName, at: new Date(Math.max(now, new Date(l.schedDep).getTime() - 2 * MIN)).toISOString(), legIdx: i },
+      });
       return;
     }
     if (l.cancelled) return;
+
     const shift = mins(l.notifiedDep, l.dep);
     if (Math.abs(shift) >= 2) {
       const delay = mins(l.schedDep, l.dep);
-      const d = delay > 0 ? `+${delay} мин` : delay < 0 ? `${delay} мин` : "по расписанию";
-      const colour = delay >= 3 ? "🔴" : delay > 0 ? "🟡" : "🟢";
-      // Before leaving home the useful part is the new time to leave.
-      const action =
-        i === 0 && !w.leaveSent
-          ? `выходите в <b>${esc(clock(leaveAtOf(l.dep)))}</b>, а не в ${esc(clock(leaveAtOf(l.notifiedDep)))}`
-          : `теперь в <b>${esc(clock(l.dep))}</b> с ${esc(shortName(l.fromName))}`;
-      out.push({ html: `${colour} <b>${esc(l.line)} ${d}</b> — ${action}` });
+      const was = mins(l.schedDep, l.notifiedDep);
+      const beforeLeaving = i === 0 && !w.leaveSent;
+      let head: string;
+      if (delay > 0 && shift > 0) head = `${delay >= 3 ? "🔴" : "🟡"} <b>${esc(v)} опаздывает на ${delay} мин</b>`;
+      else if (delay > 0) head = `🟡 <b>${esc(v)} нагоняет: опоздание ${delay} мин</b> (было ${was})`;
+      else if (delay === 0) head = `🟢 <b>${esc(v)} снова по расписанию</b>`;
+      else head = `🟡 <b>${esc(v)} уходит на ${-delay} мин раньше</b>`;
+
+      const lines = [head, `Отправление с ${stop}: <b>${esc(clock(l.dep))}</b>${delay !== 0 ? ` вместо ${esc(clock(l.schedDep))}` : ""}.`];
+      if (beforeLeaving) {
+        const tail = shift > 0 ? ` вместо ${esc(clock(leaveAtOf(l.notifiedDep)))} — можно не спешить` : ` — на ${-shift} мин раньше, чем собирались`;
+        lines.push(`👉 <b>Выходите в ${esc(clock(leaveAtOf(l.dep)))}</b>${tail}.`);
+      } else if (i === 0 || new Date(w.legs[i - 1].arr).getTime() <= now) {
+        lines.push(shift > 0 ? "👉 Ничего делать не нужно — подождите на остановке." : `👉 Будьте на остановке к <b>${esc(clock(l.dep))}</b>.`);
+      } else {
+        lines.push(shift > 0 ? "👉 Это ваша пересадка — времени на неё стало больше." : "👉 Это ваша пересадка — времени на неё стало меньше, запас ниже.");
+      }
+      lines.push(arrivalLine(w, now));
+      const t = transferLine(w, now);
+      if (t) lines.push(t);
+      lines.push(CALM);
+      out.push({ html: lines.join("\n") });
       l.notifiedDep = l.dep;
     }
+
     if (l.track && l.notifiedTrack && l.track !== l.notifiedTrack) {
-      out.push({ html: `🔀 <b>${esc(l.line)}: путь ${esc(l.track)}</b> (был ${esc(l.notifiedTrack)}) · ${esc(clock(l.dep))}, ${esc(shortName(l.fromName))}` });
+      out.push({
+        html: [
+          `🔀 <b>${esc(v)}: другой путь — ${esc(l.track)} вместо ${esc(l.notifiedTrack)}</b>`,
+          `Отправление с ${stop} в <b>${esc(clock(l.dep))}</b>${mins(l.schedDep, l.dep) > 0 ? ` (опоздание ${mins(l.schedDep, l.dep)} мин)` : ""}.`,
+          `👉 Идите сразу к пути <b>${esc(l.track)}</b> — смотрите на табло, номер пути крупно над платформой.`,
+          CALM,
+        ].join("\n"),
+      });
       l.notifiedTrack = l.track;
     } else if (l.track && !l.notifiedTrack) {
       l.notifiedTrack = l.track;
@@ -178,21 +263,30 @@ export function evaluate(w: Watch, now: number): Alert[] {
   });
 
   // Transfers: margin = next departure − previous arrival − walking in between.
-  for (let i = 1; i < w.legs.length; i++) {
+  for (const { i, slack } of slacks(w, now)) {
     const prev = w.legs[i - 1];
     const next = w.legs[i];
-    if (prev.cancelled || next.cancelled) continue;
-    if (new Date(next.dep).getTime() < now) continue;
-    const slack = mins(prev.arr, next.dep) - (w.walkBefore[i] ?? 0);
+    const walk = w.walkBefore[i] ?? 0;
+    const where = esc(shortName(next.fromName));
     if (slack < 1 && !w.slackWarned[i]) {
       w.slackWarned[i] = true;
+      const lines = [
+        `⚠️ <b>Пересадка в ${where} под угрозой</b>`,
+        `${esc(vehicle(prev))} прибудет в <b>${esc(clock(prev.arr))}</b>, ${esc(vehicle(next, { lower: true }))} уходит в <b>${esc(clock(next.dep))}</b>, идти ${walk} мин — ${slack <= 0 ? "запаса нет" : `запас ${slack} мин`}.`,
+      ];
+      if (slack >= -1) lines.push(`👉 <b>План А:</b> выходите первым и сразу идите к ${esc(vehicle(next, { dative: true, lower: true }))} — шанс успеть есть.`);
+      else lines.push(`Скорее всего, на ${esc(vehicle(next, { lower: true }))} не успеть.`);
+      lines.push(slack >= -1 ? "Если не получится — ищу План Б:" : "Ищу План Б:");
       out.push({
-        html: `🔴 <b>Пересадка не успевает</b> — запас ${slack} мин в ${esc(shortName(next.fromName))}: ${esc(prev.line)} прибывает в ${esc(clock(prev.arr))}, ${esc(next.line)} уходит в ${esc(clock(next.dep))}, идти ${w.walkBefore[i] ?? 0} мин`,
+        html: lines.join("\n"),
         altFromLeg: i,
+        planB: { fromStopId: prev.toStopId, fromName: prev.toName, at: prev.arr, legIdx: i },
       });
     } else if (slack >= 2 && w.slackWarned[i]) {
       w.slackWarned[i] = false;
-      out.push({ html: `🟢 <b>Пересадка снова успевает</b> — запас ${slack} мин в ${esc(shortName(next.fromName))}` });
+      out.push({
+        html: [`🟢 <b>Пересадка в ${where} снова успевает</b>`, `Запас ${slack} мин. План прежний: ${esc(vehicle(next, { lower: true }))} в <b>${esc(clock(next.dep))}</b>.`, CALM].join("\n"),
+      });
     }
   }
 
@@ -202,9 +296,17 @@ export function evaluate(w: Watch, now: number): Alert[] {
     const leaveAt = new Date(first.dep).getTime() - (walk0 + 2) * MIN;
     if (now >= leaveAt && now < new Date(first.dep).getTime()) {
       w.leaveSent = true;
-      out.push({
-        html: `🚶 <b>Пора выходить</b> — ${legTitle(first)} в <b>${esc(clock(first.dep))}</b>, ${esc(shortName(first.fromName))}${first.track ? `, путь ${esc(first.track)}` : ""}${walk0 ? ` · идти ${walk0} мин` : ""}`,
-      });
+      const delay = mins(first.schedDep, first.dep);
+      const lines = [
+        `🚶 <b>Пора выходить</b>`,
+        sentence(`${legTitle(first)} уходит в <b>${esc(clock(first.dep))}</b> с ${esc(shortName(first.fromName))}${first.track ? `, путь ${esc(first.track)}` : ""}`),
+      ];
+      if (walk0) lines.push(`Идти ${walk0} мин — с запасом 2 мин.`);
+      lines.push(delay > 0 ? `Опоздание ${delay} мин уже учтено.` : "Идёт по расписанию.");
+      lines.push(arrivalLine(w, now));
+      const t = transferLine(w, now);
+      if (t) lines.push(t);
+      out.push({ html: lines.join("\n") });
     }
   }
   return out;

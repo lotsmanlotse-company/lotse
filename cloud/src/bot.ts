@@ -13,7 +13,7 @@ import { changesText, formatBoard, formatDepartures, formatLifts, formatRoute, i
 import { formatStats, inActiveHours, plural, MAX_TRACKED, nextSample, obsFromStopTimes, SAMPLE_EVERY_MS, toCsv, type Obs, type ObsStore, type TrackedStop } from "./obs.js";
 import { describePatrol, dueRun, nextFire, parsePatrol, type Patrol, type PatrolEnd } from "./patrol.js";
 import { esc, type Keyboard, type TgUpdate } from "./telegram.js";
-import { activeLegs, applyTrip, createWatch, describeWatch, evaluate, isOver, nextCheck, type Watch } from "./watch.js";
+import { activeLegs, applyTrip, createWatch, describeWatch, evaluate, isOver, nextCheck, type Alert, type Watch } from "./watch.js";
 
 export interface Store {
   get<T>(key: string): Promise<T | undefined>;
@@ -562,6 +562,19 @@ async function onCallback(cbId: string, data: string, chatId: number, d: Deps, m
     else await routeAndSend(chatId, d, q.from, q.to, q.t, f, msgId, id);
     return;
   }
+  if (kind === "sw") {
+    const plan = await d.store.get<SavedPlan>(`plan:${id}`);
+    const it = plan?.itineraries[0];
+    if (!plan || !it) {
+      await d.tg.answer(cbId, "План Б устарел — нажмите «Другие варианты».");
+      return;
+    }
+    if (arg) await d.store.delete(`watch:${arg}`);
+    const w = await startWatch(d, it, chatId, plan.title, plan.toPlace);
+    await d.tg.answer(cbId, "Слежу за Планом Б 👁");
+    if (w) await d.tg.send(chatId, `👁 <b>Слежу за Планом Б</b> · ${describeWatch(w)}\nСтарый маршрут больше не отслеживаю. ${"Напишу, когда пора выходить на пересадку и если что-то изменится."}`, [[{ text: "✖️ Не следить", callback_data: `unw:${w.id}` }]]);
+    return;
+  }
   if (kind === "unw") {
     await d.store.delete(`watch:${id}`);
     await d.tg.answer(cbId, "Больше не слежу");
@@ -656,7 +669,12 @@ async function tickWatches(d: Deps, now: number): Promise<number> {
       }
       if (rows.length) await d.obs.upsert(rows);
       for (const a of evaluate(w, now)) {
-        const kb: Keyboard | undefined = a.altFromLeg !== undefined ? [[{ text: "🔁 Запасной вариант", callback_data: `alt:${w.id}:${a.altFromLeg}` }]] : undefined;
+        if (a.planB) {
+          const b = await planB(d, w, a.planB);
+          await d.tg.send(w.chatId, `${a.html}\n${b.html}`, b.kb);
+          continue;
+        }
+        const kb: Keyboard | undefined = a.altFromLeg !== undefined ? [[{ text: "🔁 Другие варианты", callback_data: `alt:${w.id}:${a.altFromLeg}` }]] : undefined;
         await d.tg.send(w.chatId, a.html, kb);
       }
       await d.store.put(key, w);
@@ -664,6 +682,44 @@ async function tickWatches(d: Deps, now: number): Promise<number> {
     next = Math.min(next, nextCheck(w, now) ?? Infinity);
   }
   return next;
+}
+
+/** Finds a plan B for a cancelled vehicle or a missed change and words it as a clear next step. */
+async function planB(d: Deps, w: Watch, req: NonNullable<Alert["planB"]>): Promise<{ html: string; kb: Keyboard }> {
+  const more = { text: "🔁 Другие варианты", callback_data: `alt:${w.id}:${req.legIdx}` };
+  try {
+    const res = await d.tr.plan({
+      from: req.fromStopId || req.fromName,
+      to: w.toPlace,
+      time: new Date(req.at),
+      walkingSpeedKmh: d.cfg.walkingSpeedKmh,
+      transferBufferMin: d.cfg.transferBufferMin,
+      maxResults: 3,
+    });
+    const at = new Date(req.at).getTime();
+    const it = res.itineraries.find((x) => new Date(x.startTime).getTime() >= at - 60_000) ?? res.itineraries[0];
+    if (!it) return { html: "👉 Другого пути сейчас не вижу. Нажмите «🔁 Другие варианты» через пару минут — проверю снова.", kb: [[more]] };
+    const m = mapItinerary(it, new Date(d.now()));
+    const legs = m.legs as Record<string, any>[];
+    const first = legs.find((l) => l.mode !== "WALK");
+    const lastLeg = w.legs[w.legs.length - 1];
+    const later = lastLeg ? Math.round((new Date(it.endTime).getTime() - new Date(lastLeg.schedArr).getTime()) / 60_000) : 0;
+    const pid = d.newId();
+    await d.store.put(`plan:${pid}`, { itineraries: [it], title: w.title, toPlace: w.toPlace, savedAt: d.now() } satisfies SavedPlan);
+    const how = first
+      ? `${icon(first.mode)} <b>${esc(first.line)} → ${esc(first.headsign ?? "")}</b> в <b>${esc(first.departure.expected ?? first.departure.planned)}</b> с ${esc(short(first.from))}${first.from_platform ? `, ${esc(first.from_platform)}` : ""}${m.changes ? ` · ${changesText(m.changes)}` : ""}`
+      : `пешком ${m.duration_min} мин`;
+    return {
+      html: [
+        `👉 <b>План Б:</b> ${how}`,
+        `🏁 Тогда приедете в <b>${esc(m.arrive)}</b>${later > 0 ? ` — на ${later} мин позже, чем планировали` : ""}.`,
+        "Нажмите «👁 Следить за Планом Б» — и я буду вести вас по нему.",
+      ].join("\n"),
+      kb: [[{ text: "👁 Следить за Планом Б", callback_data: `sw:${pid}:${w.id}` }], [more]],
+    };
+  } catch {
+    return { html: "👉 Нажмите «🔁 Другие варианты» — подберу другой путь.", kb: [[more]] };
+  }
 }
 
 /** Pick the option to watch: arrive-by → the latest that still arrives in time; otherwise the first. */
