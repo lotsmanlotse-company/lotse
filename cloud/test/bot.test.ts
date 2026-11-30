@@ -474,3 +474,23 @@ test("bot: route with «только трамвай» filters the router and sho
   assert.equal(out.kb![0][0].text, "👁 Следить 1");
   assert.deepEqual(out.kb!.slice(1).flat().map((b) => b.text), ["🚆 Поезда", "🚈 S-Bahn", "✓ 🚋 Трамваи", "🚌 Автобусы", "Все"]);
 });
+
+test("/design sends three styles on the same data", async () => {
+  const h = harness(new Date("2026-11-30T19:55:00Z").getTime());
+  await handleUpdate(msg(5, "/start"), h.d);
+  await handleUpdate(msg(5, "/design"), h.d);
+  const msgs = h.sent.slice(2).map((s) => s.html);
+  assert.equal(msgs.length, 9);
+  assert.match(msgs[0], /Вариант A — карточки[\s\S]*<blockquote><b>① 21:14 → 22:40<\/b>/);
+  assert.match(msgs[1], /🚈 <b>S-Bahn<\/b>\n<blockquote><b>20:59<\/b>  <b>S5X<\/b> → Gößnitz  🟡 \+1/);
+  assert.match(msgs[3], /Выходите через 19 мин<\/b> · в 21:14/);
+  assert.match(msgs[4], /<b>4 мин<\/b> · 🚈 <b>S5X<\/b> → Gößnitz 🟡 \+1/);
+  assert.match(msgs[6], /<pre># выход приб\./);
+  assert.match(msgs[7], /<pre>время \+\/- линия куда\n20:58 \+1  S5X/);
+  // Every message must be valid for Telegram: balanced tags.
+  for (const m of msgs) for (const tag of ["b", "i", "s", "pre", "blockquote"]) {
+    const open = (m.match(new RegExp(`<${tag}(\\s[^>]*)?>`, "g")) ?? []).length;
+    const close = (m.match(new RegExp(`</${tag}>`, "g")) ?? []).length;
+    assert.equal(open, close, `${tag} in: ${m.slice(0, 80)}`);
+  }
+});

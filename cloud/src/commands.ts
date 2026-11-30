@@ -33,6 +33,7 @@ export type Intent =
   | { kind: "tracked" }
   | { kind: "stats" }
   | { kind: "export" }
+  | { kind: "design" }
   | { kind: "unknown"; text: string };
 
 // "→" can also be written as "до" or "к": «Hbf до Messe», «Hbf к Messe» (the time «к 9:00» is taken off first).
@@ -104,6 +105,7 @@ export function parseIntent(raw: string): Intent {
   if (/^\/?(places|места|мои места)$/i.test(text)) return { kind: "places" };
   if (/^\/?(stats|статистика)$/i.test(text)) return { kind: "stats" };
   if (/^\/?(export|экспорт|выгрузка)$/i.test(text)) return { kind: "export" };
+  if (/^\/?(design|дизайн|прототипы)$/i.test(text)) return { kind: "design" };
 
   let rest: string | undefined;
   if ((rest = stripCommand(text, "place", "место")) !== undefined) {

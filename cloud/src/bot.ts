@@ -13,6 +13,7 @@ import { formatBoard, formatDepartures, formatLifts, formatRoute, icon, when } f
 import { formatStats, inActiveHours, plural, MAX_TRACKED, nextSample, obsFromStopTimes, SAMPLE_EVERY_MS, toCsv, type Obs, type ObsStore, type TrackedStop } from "./obs.js";
 import { describePatrol, dueRun, nextFire, parsePatrol, type Patrol, type PatrolEnd } from "./patrol.js";
 import { esc, type Keyboard, type TgUpdate } from "./telegram.js";
+import { alertsA, alertsB, alertsC, depA, depB, depC, routeA, routeB, routeC } from "./design.js";
 import { activeLegs, applyTrip, createWatch, describeWatch, evaluate, isOver, nextCheck, type Watch } from "./watch.js";
 
 export interface Store {
@@ -479,6 +480,41 @@ async function onIntent(intent: Intent, chatId: number, d: Deps): Promise<void> 
       const rows = await d.obs.since(new Date(d.now() - 28 * 86_400_000).toISOString());
       const tracked = (await d.store.get<TrackedStop[]>("tracked")) ?? [];
       await d.tg.send(chatId, formatStats(rows, tracked, d.now()));
+      return;
+    }
+    case "design": {
+      await d.tg.typing(chatId);
+      const ps = await places(d);
+      const home = ps["дом"];
+      const work = ps["работа"] ?? ps["универ"];
+      const [from, to] =
+        home && work
+          ? [{ value: home.value, label: home.key }, { value: work.value, label: work.key }]
+          : await Promise.all(["Leipzig Hbf", "Connewitzer Kreuz"].map(async (q) => {
+              const p = await resolvePlace(d.tr, q);
+              return { value: p.routerValue, label: p.label };
+            }));
+      const stop = await resolvePlace(d.tr, "Leipzig Hbf", { stopsOnly: true });
+      const [plan, board] = await Promise.all([
+        d.tr.plan({ from: from.value, to: to.value, walkingSpeedKmh: d.cfg.walkingSpeedKmh, transferBufferMin: d.cfg.transferBufferMin, maxResults: 3 }),
+        d.tr.stopTimes({ stopId: stop.stopId, n: 10 }),
+      ]);
+      const its = nearOptions(plan.itineraries.slice(0, 3));
+      const t = d.now();
+      const src = `Transitous · ${clock(new Date(t).toISOString())}`;
+      await d.tg.send(
+        chatId,
+        "🎨 <b>Три варианта оформления</b> — на живых данных (оповещения — пример).\nПосмотрите на телефоне и напишите букву: <b>A</b>, <b>B</b> или <b>C</b>. Можно смешать: «маршрут как B, табло как A».",
+      );
+      for (const [r, dep, al] of [
+        [routeA, depA, alertsA],
+        [routeB, depB, alertsB],
+        [routeC, depC, alertsC],
+      ] as const) {
+        await d.tg.send(chatId, r(its, from.label, to.label, t, src));
+        await d.tg.send(chatId, dep(board.stopTimes, stop.label, t, src));
+        await d.tg.send(chatId, al());
+      }
       return;
     }
     case "export": {
