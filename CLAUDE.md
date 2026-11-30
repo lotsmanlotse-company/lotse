@@ -10,10 +10,12 @@ Claude writes all code. Talk to the owner in Russian, plain words, short answers
 - **Non-commercial, open source (MIT).** Required by Transitous. Every request carries the
   User-Agent `Lotse/<version> (+https://github.com/lotsmanlotse-company/lotse)`.
 - **Future audience: ~15 relatives and friends, free of charge** (decided 30.11.2026), once Lotse
-  is polished. Write new code so it can become multi-user: per-user state (places, patrols,
-  watches, observations keyed by chat id), invite-only access granted by the owner, a
-  "delete my data" command, a short note on what is stored. Today the bot is single-owner
-  (first `/start` claims it) — do not add features that make the multi-user move harder.
+  is polished. **Friends' personal data is not stored** (owner's decision): for invited users the
+  bot works without memory — routes, departures, boards, lifts, and watching a trip only while it
+  lasts (deleted right after). No saved places, patrols, stats or delay records for them. The only
+  thing kept is the owner's invite list of chat ids. Saved places, patrols and data collection stay
+  owner-only. Today the bot is single-owner (first `/start` claims it) — keep new features easy to
+  split into "owner" and "guest without storage".
 - **No invented data.** Times, lines, platforms come only from API answers, with source and time.
 - **Secrets never in the repo or chat.** Keys live in Claude Desktop extension settings (core)
   and GitHub Secrets → Worker secrets (cloud). The owner enters them; Claude never sees them.
