@@ -58,7 +58,7 @@ export async function resolvePlace(t: Transitous, text: string, opts: { stopsOnl
   const matches = await t.geocode(raw, { stopsOnly: opts.stopsOnly, limit: 5 });
   if (!matches.length) throw new Error(`Не нашёл «${raw}». Уточните: улица с номером дома, название остановки или город.`);
   const best = matches[0];
-  const alternatives = matches.slice(1, 4).map(label);
+  const alternatives = [...new Set(matches.slice(1).map(label))].filter((l) => l !== label(best)).slice(0, 3);
   const isStop = best.type === "STOP";
   return {
     routerValue: isStop ? best.id : `${best.lat},${best.lon}`,
