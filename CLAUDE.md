@@ -1,0 +1,37 @@
+# Lotse — notes for Claude
+
+Personal transit co-pilot for Germany (pilot: Leipzig). Owner and main tester: the repo owner;
+Claude writes all code. Talk to the owner in Russian, plain words, short answers.
+
+## Product decisions (keep them)
+
+- **Budget 0 €.** Everything runs on free tiers: Transitous, DB API Marketplace free plans,
+  Cloudflare Workers + SQLite Durable Objects, GitHub Actions.
+- **Non-commercial, open source (MIT).** Required by Transitous. Every request carries the
+  User-Agent `Lotse/<version> (+https://github.com/lotsmanlotse-company/lotse)`.
+- **Future audience: ~15 relatives and friends, free of charge** (decided 30.11.2026), once Lotse
+  is polished. Write new code so it can become multi-user: per-user state (places, patrols,
+  watches, observations keyed by chat id), invite-only access granted by the owner, a
+  "delete my data" command, a short note on what is stored. Today the bot is single-owner
+  (first `/start` claims it) — do not add features that make the multi-user move harder.
+- **No invented data.** Times, lines, platforms come only from API answers, with source and time.
+- **Secrets never in the repo or chat.** Keys live in Claude Desktop extension settings (core)
+  and GitHub Secrets → Worker secrets (cloud). The owner enters them; Claude never sees them.
+- Be gentle with free APIs: `/plan` well under 720/day; sampling uses `/stoptimes`, max 5 stops.
+
+## Layout
+
+- `core/` — Lotse Core, local MCP server packaged as `.mcpb` for Claude Desktop.
+  `npm test`, `npm run build`, `npm run pack`.
+- `cloud/` — Telegram bot @lotse_lotsman_bot on Cloudflare (Worker + Durable Object `LotseBot`,
+  alarms for watching, patrols and delay sampling; SQLite table `obs`). Reuses `core/src`.
+  `npm test`; local end-to-end: `cloud/test/e2e/README.md`.
+- `.github/workflows/cloud.yml` deploys on push to main (needs GitHub secrets
+  `CLOUDFLARE_API_TOKEN`, `TELEGRAM_BOT_TOKEN`, `DB_CLIENT_ID`, `DB_API_KEY`).
+- Plan document (Claude Doc): https://claude.ai/artifact/4v2xAm2WnkkDDZnMWceHWz
+
+## Roadmap status (30.11.2026)
+
+Stage 0 (Core) done · Stage 3 (Telegram bot) done early, plus places, morning patrol,
+delay collection · next: stage 2 (probabilities from collected data, ~3–4 weeks of data),
+stage 1 (Lotse Desktop), stage 4 (stations), stage 5 (Android), then multi-user for friends.
