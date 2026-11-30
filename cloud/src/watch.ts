@@ -5,6 +5,7 @@ import type { MotisItinerary, MotisLeg, MotisPlace } from "../../core/src/transi
 import { lineName } from "../../core/src/transitous.js";
 import { clock } from "../../core/src/time.js";
 import { esc } from "./telegram.js";
+import { icon, short } from "./format.js";
 
 export interface WatchLeg {
   tripId: string;
@@ -51,7 +52,7 @@ const MIN = 60_000;
 export const POLL_MS = 60_000;
 export const LEAD_MS = 45 * MIN;
 
-const shortName = (n: string) => n.replace(/^Leipzig,\s*/i, "").replace(/\s*\((Tram\/Bus|Tram|Bus)\)$/i, "");
+const shortName = short;
 
 export function createWatch(it: MotisItinerary, chatId: number, id: string, title: string, toPlace: string): Watch {
   const legs: WatchLeg[] = [];
@@ -138,35 +139,38 @@ export function applyTrip(w: Watch, legIdx: number, trip: MotisItinerary): void 
 const mins = (a: string, b: string) => Math.round((new Date(b).getTime() - new Date(a).getTime()) / MIN);
 
 function legTitle(l: WatchLeg): string {
-  return `<b>${esc(l.line)}</b>${l.headsign ? ` → ${esc(l.headsign)}` : ""}`;
+  return `${icon(l.mode)} <b>${esc(l.line)}</b>${l.headsign ? ` → ${esc(l.headsign)}` : ""}`;
 }
 
-/** Compare what we know now with what the user was told; return messages to send. */
+/** Compare what we know now with what the user was told; return messages to send (style B: one bold line). */
 export function evaluate(w: Watch, now: number): Alert[] {
   const out: Alert[] = [];
+  const walk0 = w.walkBefore[0] ?? 0;
+  const leaveAtOf = (dep: string) => new Date(new Date(dep).getTime() - (walk0 + 2) * MIN).toISOString();
   w.legs.forEach((l, i) => {
     const depT = new Date(l.dep).getTime();
     if (depT + MIN < now) return; // already gone
     if (l.cancelled && !l.notifiedCancel) {
       l.notifiedCancel = true;
-      out.push({
-        html: `❌ ${legTitle(l)} в ${esc(clock(l.schedDep))} с ${esc(shortName(l.fromName))} <b>отменён</b>.`,
-        altFromLeg: i,
-      });
+      out.push({ html: `❌ <b>${esc(l.line)} отменён</b> — ${esc(clock(l.schedDep))}, ${esc(shortName(l.fromName))}. Запасной вариант ↓`, altFromLeg: i });
       return;
     }
     if (l.cancelled) return;
     const shift = mins(l.notifiedDep, l.dep);
     if (Math.abs(shift) >= 2) {
       const delay = mins(l.schedDep, l.dep);
-      const word = shift > 0 ? "позже" : "раньше";
-      out.push({
-        html: `⏱ ${legTitle(l)} с ${esc(shortName(l.fromName))} теперь в <b>${esc(clock(l.dep))}</b> (на ${Math.abs(shift)} мин ${word}; к расписанию ${delay >= 0 ? "+" : ""}${delay}).`,
-      });
+      const d = delay > 0 ? `+${delay} мин` : delay < 0 ? `${delay} мин` : "по расписанию";
+      const colour = delay >= 3 ? "🔴" : delay > 0 ? "🟡" : "🟢";
+      // Before leaving home the useful part is the new time to leave.
+      const action =
+        i === 0 && !w.leaveSent
+          ? `выходите в <b>${esc(clock(leaveAtOf(l.dep)))}</b>, а не в ${esc(clock(leaveAtOf(l.notifiedDep)))}`
+          : `теперь в <b>${esc(clock(l.dep))}</b> с ${esc(shortName(l.fromName))}`;
+      out.push({ html: `${colour} <b>${esc(l.line)} ${d}</b> — ${action}` });
       l.notifiedDep = l.dep;
     }
     if (l.track && l.notifiedTrack && l.track !== l.notifiedTrack) {
-      out.push({ html: `🔀 ${legTitle(l)}: путь изменён <b>${esc(l.notifiedTrack)} → ${esc(l.track)}</b>.` });
+      out.push({ html: `🔀 <b>${esc(l.line)}: путь ${esc(l.track)}</b> (был ${esc(l.notifiedTrack)}) · ${esc(clock(l.dep))}, ${esc(shortName(l.fromName))}` });
       l.notifiedTrack = l.track;
     } else if (l.track && !l.notifiedTrack) {
       l.notifiedTrack = l.track;
@@ -183,24 +187,23 @@ export function evaluate(w: Watch, now: number): Alert[] {
     if (slack < 1 && !w.slackWarned[i]) {
       w.slackWarned[i] = true;
       out.push({
-        html: `⚠️ Пересадка в ${esc(shortName(next.fromName))} под угрозой: прибытие ${esc(clock(prev.arr))}, ${legTitle(next)} уходит в ${esc(clock(next.dep))}, идти ${w.walkBefore[i] ?? 0} мин. Запас: <b>${slack} мин</b>.`,
+        html: `🔴 <b>Пересадка не успевает</b> — запас ${slack} мин в ${esc(shortName(next.fromName))}: ${esc(prev.line)} прибывает в ${esc(clock(prev.arr))}, ${esc(next.line)} уходит в ${esc(clock(next.dep))}, идти ${w.walkBefore[i] ?? 0} мин`,
         altFromLeg: i,
       });
     } else if (slack >= 2 && w.slackWarned[i]) {
       w.slackWarned[i] = false;
-      out.push({ html: `✅ Пересадка в ${esc(shortName(next.fromName))} снова успевает: запас ${slack} мин.` });
+      out.push({ html: `🟢 <b>Пересадка снова успевает</b> — запас ${slack} мин в ${esc(shortName(next.fromName))}` });
     }
   }
 
   // Time to leave: first departure − walk to the stop − 2 min.
   const first = w.legs[0];
   if (first && !w.leaveSent && !first.cancelled) {
-    const leaveAt = new Date(first.dep).getTime() - ((w.walkBefore[0] ?? 0) + 2) * MIN;
+    const leaveAt = new Date(first.dep).getTime() - (walk0 + 2) * MIN;
     if (now >= leaveAt && now < new Date(first.dep).getTime()) {
       w.leaveSent = true;
-      const walk = w.walkBefore[0] ?? 0;
       out.push({
-        html: `🚶 Пора выходить: ${legTitle(first)} в <b>${esc(clock(first.dep))}</b> с ${esc(shortName(first.fromName))}${first.track ? `, путь ${esc(first.track)}` : ""}${walk ? ` — идти ${walk} мин` : ""}.`,
+        html: `🚶 <b>Пора выходить</b> — ${legTitle(first)} в <b>${esc(clock(first.dep))}</b>, ${esc(shortName(first.fromName))}${first.track ? `, путь ${esc(first.track)}` : ""}${walk0 ? ` · идти ${walk0} мин` : ""}`,
       });
     }
   }
@@ -211,5 +214,5 @@ export function describeWatch(w: Watch): string {
   const first = w.legs[0];
   const last = w.legs[w.legs.length - 1];
   if (!first || !last) return esc(w.title);
-  return `${esc(w.title)}: ${legTitle(first)} ${esc(clock(first.dep))} → прибытие ${esc(clock(last.arr))}`;
+  return `${esc(w.title)}: ${legTitle(first)} в ${esc(clock(first.dep))} → прибытие ${esc(clock(last.arr))}`;
 }

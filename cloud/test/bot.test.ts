@@ -76,23 +76,25 @@ test("parses the other commands", () => {
 
 // ---------- formatting ----------
 
-test("route message shows delays and escapes HTML", () => {
+test("route message: action first, vehicle, arrival, details folded, HTML escaped", () => {
   const p = JSON.parse(coreFx("plan-delayed-tram.json")) as MotisPlanResponse;
-  const now = new Date("2026-11-30T20:00:00Z");
-  const msg = formatRoute("Leipzig Hbf", "Leipzig, Connewitzer <Kreuz>", p.itineraries.map((i) => mapItinerary(i, now)), "Transitous");
-  assert.match(msg, /21:04 → 21:25 · 21 мин · без пересадок/);
-  assert.match(msg, /🚋 <b>11<\/b> Markkleeberg-Ost/);
-  assert.match(msg, /21:09 <b>\(\+1\)<\/b> Hauptbahnhof → 21:22 <b>\(\+1\)<\/b> Connewitzer Kreuz/);
-  assert.match(msg, /Connewitzer &lt;Kreuz&gt;/);
+  const p2 = JSON.parse(coreFx("plan-two-changes.json")) as MotisPlanResponse;
+  const now = new Date("2026-11-30T19:55:00Z").getTime();
+  const msg = formatRoute([...p.itineraries, ...p2.itineraries], "Leipzig Hbf", "Leipzig, Connewitzer <Kreuz>", now, "Transitous · 20:55");
+  const lines = msg.split("\n");
+  assert.equal(lines[0], "🧭 <b>Leipzig Hbf → Connewitzer &lt;Kreuz&gt;</b>");
+  assert.equal(lines[2], "🚶 <b>Выходите через 9 мин</b> · в 21:04");
+  assert.equal(lines[3], "🚋 <b>11 → Markkleeberg-Ost</b> в <b>21:09</b>  🟡 +1 мин");
+  assert.equal(lines[4], "📍 Hauptbahnhof · 5 мин пешком");
+  assert.equal(lines[5], "🏁 Приедете в <b>21:25</b> · 21 мин в пути");
+  assert.match(msg, /<blockquote expandable>Весь путь ①\n🚶 5 мин \(332 м\)\n🚋 <b>11<\/b> 21:09 Hauptbahnhof → 21:22 Connewitzer Kreuz 🟡 \+1/);
+  assert.match(msg, /<b>Другие варианты<\/b>\n② 21:14 → 22:40 · 🚌65 🚋1 🚋16 · 86 мин 🟢/);
+  assert.match(msg, /<a href="https:\/\/transitous.org\/sources\/">Transitous<\/a> · 20:55/);
   assert.equal(when({ planned: "21:30" }, true), "<s>21:30</s>");
-});
-
-test("night: options hours after the best one are dropped", async () => {
-  const { nearOptions } = await import("../src/bot.js");
-  const mk = (start: string) => ({ duration: 1, startTime: start, endTime: start, transfers: 0, legs: [] });
-  const kept = nearOptions([mk("2026-11-30T21:45:00Z"), mk("2026-11-30T21:45:00Z"), mk("2026-12-01T03:45:00Z")]);
-  assert.equal(kept.length, 2);
-  assert.equal(nearOptions([mk("2026-12-01T03:45:00Z")]).length, 1);
+  const far = formatRoute(p.itineraries, "A", "B", new Date("2026-11-30T12:00:00Z").getTime(), "x");
+  assert.match(far, /🚶 <b>Выход в 21:04<\/b>/);
+  const changes = formatRoute(p2.itineraries, "A", "B", new Date("2026-11-30T20:00:00Z").getTime(), "x");
+  assert.match(changes, /🔁 2 пересадки · запас от <b>6 мин<\/b>/);
 });
 
 // ---------- watch logic ----------
@@ -112,15 +114,15 @@ test("watch: walking, slack, leave reminder, delay and platform alerts", () => {
   assert.equal(alerts.length, 0);
   alerts = evaluate(w, new Date("2026-11-30T20:12:00Z").getTime());
   assert.equal(alerts.length, 1);
-  assert.match(alerts[0].html, /Пора выходить: <b>65<\/b>.*21:22.*идти 8 мин/);
+  assert.equal(alerts[0].html, "🚶 <b>Пора выходить</b> — 🚌 <b>65</b> → (+) Bus&gt; Markranstädt в <b>21:22</b>, Wasserturmweg · идти 8 мин");
 
   // Tram 1 now 3 min late and moved to another track.
   applyTrip(w, 1, tripAnswer(itin, "trip-2", 3, { track: "2" }));
   w.legs[1].notifiedTrack = "1";
   alerts = evaluate(w, new Date("2026-11-30T20:15:00Z").getTime());
   assert.equal(alerts.length, 2);
-  assert.match(alerts[0].html, /⏱ <b>1<\/b>.*теперь в <b>21:41<\/b> \(на 3 мин позже; к расписанию \+3\)/);
-  assert.match(alerts[1].html, /путь изменён <b>1 → 2<\/b>/);
+  assert.equal(alerts[0].html, "🔴 <b>1 +3 мин</b> — теперь в <b>21:41</b> с Schönauer/Ratzelstr.");
+  assert.equal(alerts[1].html, "🔀 <b>1: путь 2</b> (был 1) · 21:41, Schönauer/Ratzelstr.");
   // Same state again → nothing new.
   assert.equal(evaluate(w, new Date("2026-11-30T20:16:00Z").getTime()).length, 0);
 });
@@ -132,9 +134,9 @@ test("watch: transfer at risk, then recovered; cancellation offers alternative",
   // Tram 1 arrives Hbf 22:03 (+0); tram 16 leaves 22:17; walk 5 → slack 9. Make tram 1 late by 9 → slack 0.
   applyTrip(w, 1, tripAnswer(itin, "trip-2", 9));
   let alerts = evaluate(w, new Date("2026-11-30T20:40:00Z").getTime());
-  const risk = alerts.find((a) => a.html.includes("под угрозой"))!;
+  const risk = alerts.find((a) => a.html.includes("не успевает"))!;
   assert.ok(risk, JSON.stringify(alerts));
-  assert.match(risk.html, /Запас: <b>0 мин<\/b>/);
+  assert.equal(risk.html, "🔴 <b>Пересадка не успевает</b> — запас 0 мин в Hauptbahnhof: 1 прибывает в 22:12, 16 уходит в 22:17, идти 5 мин");
   assert.equal(risk.altFromLeg, 2);
   applyTrip(w, 1, tripAnswer(itin, "trip-2", 2));
   alerts = evaluate(w, new Date("2026-11-30T20:41:00Z").getTime());
@@ -143,7 +145,7 @@ test("watch: transfer at risk, then recovered; cancellation offers alternative",
   applyTrip(w, 2, tripAnswer(itin, "trip-3", 0, { cancelled: true }));
   alerts = evaluate(w, new Date("2026-11-30T20:42:00Z").getTime());
   const canc = alerts.find((a) => a.html.includes("отменён"))!;
-  assert.match(canc.html, /❌ <b>16<\/b> → Messegelände в 22:17 с Hauptbahnhof <b>отменён<\/b>/);
+  assert.equal(canc.html, "❌ <b>16 отменён</b> — 22:17, Hauptbahnhof. Запасной вариант ↓");
   assert.equal(canc.altFromLeg, 2);
 });
 
@@ -259,7 +261,7 @@ test("bot: route → watch → alerts → end-of-trip question", async () => {
 
   await handleUpdate(cb(42, "w:id2:0"), h.d);
   assert.equal(h.answers.at(-1), "Слежу 👁");
-  assert.match(h.sent.at(-1)!.html, /👁 Слежу: .*<b>65<\/b>/);
+  assert.match(h.sent.at(-1)!.html, /👁 <b>Слежу<\/b> · .*🚌 <b>65<\/b>/);
   assert.match(h.sent.at(-1)!.html, /Начну проверять сегодня в 20:29/);
   // First tick 45 min before the 21:14 start.
   assert.equal(h.takeAlarm(), new Date("2026-11-30T19:29:00Z").getTime());
@@ -276,9 +278,9 @@ test("bot: route → watch → alerts → end-of-trip question", async () => {
   const before = h.sent.length;
   await tick(h.d);
   const fresh = h.sent.slice(before).map((s) => s.html).join("\n");
-  assert.match(fresh, /теперь в <b>21:47<\/b>/);
-  assert.match(fresh, /под угрозой/);
-  const risky = h.sent.slice(before).find((s) => s.html.includes("под угрозой"))!;
+  assert.match(fresh, /🔴 <b>1 \+9 мин<\/b> — теперь в <b>21:47<\/b>/);
+  assert.match(fresh, /Пересадка не успевает/);
+  const risky = h.sent.slice(before).find((s) => s.html.includes("не успевает"))!;
   assert.equal(risky.kb?.[0][0].callback_data, "alt:id3:2");
 
   // Asking for an alternative re-plans from the transfer stop.
@@ -305,7 +307,7 @@ test("bot: departures by stop name", async () => {
   const h = harness(new Date("2026-11-30T19:55:00Z").getTime());
   await handleUpdate(msg(7, "/start"), h.d);
   await handleUpdate(msg(7, "Leipzig Hbf"), h.d);
-  assert.match(h.sent.at(-1)!.html, /🚈 <b>S5X<\/b> → Gößnitz/);
+  assert.match(h.sent.at(-1)!.html, /<b>4 мин<\/b> · 🚈 <b>S5X<\/b> → Gößnitz 🟡 \+1  <i>20:59<\/i>/);
 });
 
 // ---------- places, patrols, data ----------
@@ -410,9 +412,9 @@ test("bot: morning patrol plans, reports, watches and starts collecting data", a
 
   h.setNow(fire + 30_000);
   await tick(h.d);
-  const summary = h.sent.find((s) => s.html.includes("Выход в"))!;
-  assert.match(summary.html, /☀️ <b>дом → Leipzig Hbf<\/b>: всё по плану/);
-  assert.match(summary.html, /Выход в <b>21:14<\/b>/);
+  const summary = h.sent.find((s) => s.html.includes("☀️ <b>дом"))!;
+  assert.match(summary.html, /☀️ <b>дом → Leipzig Hbf<\/b> · 🟢 всё по плану/);
+  assert.match(summary.html, /🚶 <b>Выходите через 50 мин<\/b> · в 21:14/);
   assert.equal((await h.d.store.list("watch:")).size, 1);
   const tracked = (await h.d.store.get<{ label: string }[]>("tracked"))!;
   assert.deepEqual(tracked.map((t) => t.label), ["Leipzig, Wasserturmweg", "Leipzig, Schönauer/Ratzelstr.", "Leipzig, Hauptbahnhof (Tram/Bus)"]);
@@ -421,7 +423,7 @@ test("bot: morning patrol plans, reports, watches and starts collecting data", a
   const before = h.sent.length;
   h.setNow(fire + 90_000);
   await tick(h.d);
-  assert.ok(!h.sent.slice(before).some((s) => s.html.includes("Выход в")));
+  assert.ok(!h.sent.slice(before).some((s) => s.html.includes("☀️ <b>дом")));
 });
 
 test("bot: /stats and /export", async () => {
@@ -458,7 +460,7 @@ test("bot: departures offer category buttons; a tap edits the message with the f
   await handleUpdate({ update_id: 3, callback_query: { id: "c", from: { id: 5 }, data: tram, message: { message_id: 77, date: 0, chat: { id: 5, type: "private" } } } }, h.d);
   const edited = h.sent.at(-1)! as any;
   assert.equal(edited.edited, 77);
-  assert.match(edited.html, /— отправления · только трамваи/);
+  assert.match(edited.html, /^🚉 <b>Leipzig Hbf<\/b> · только трамваи/);
   assert.ok(edited.kb.flat().some((b: any) => b.text === "✓ 🚋 Трамваи"));
   assert.equal(new URL(h.urls.at(-1)!).searchParams.get("mode"), "TRAM");
 });
@@ -475,22 +477,20 @@ test("bot: route with «только трамвай» filters the router and sho
   assert.deepEqual(out.kb!.slice(1).flat().map((b) => b.text), ["🚆 Поезда", "🚈 S-Bahn", "✓ 🚋 Трамваи", "🚌 Автобусы", "Все"]);
 });
 
-test("/design sends three styles on the same data", async () => {
-  const h = harness(new Date("2026-11-30T19:55:00Z").getTime());
-  await handleUpdate(msg(5, "/start"), h.d);
-  await handleUpdate(msg(5, "/design"), h.d);
-  const msgs = h.sent.slice(2).map((s) => s.html);
-  assert.equal(msgs.length, 9);
-  assert.match(msgs[0], /Вариант A — карточки[\s\S]*<blockquote><b>① 21:14 → 22:40<\/b>/);
-  assert.match(msgs[1], /🚈 <b>S-Bahn<\/b>\n<blockquote><b>20:59<\/b>  <b>S5X<\/b> → Gößnitz  🟡 \+1/);
-  assert.match(msgs[3], /Выходите через 19 мин<\/b> · в 21:14/);
-  assert.match(msgs[4], /<b>4 мин<\/b> · 🚈 <b>S5X<\/b> → Gößnitz 🟡 \+1/);
-  assert.match(msgs[6], /<pre># выход приб\./);
-  assert.match(msgs[7], /<pre>время \+\/- линия куда\n20:58 \+1  S5X/);
-  // Every message must be valid for Telegram: balanced tags.
-  for (const m of msgs) for (const tag of ["b", "i", "s", "pre", "blockquote"]) {
-    const open = (m.match(new RegExp(`<${tag}(\\s[^>]*)?>`, "g")) ?? []).length;
-    const close = (m.match(new RegExp(`</${tag}>`, "g")) ?? []).length;
-    assert.equal(open, close, `${tag} in: ${m.slice(0, 80)}`);
-  }
+import { formatBoard, formatLifts } from "../src/format.js";
+import { mapFacilities, type ObResponse } from "../../core/src/db.js";
+
+test("DB board and lifts in style B", () => {
+  const res = JSON.parse(coreFx("openboards-synthetic.json")) as ObResponse;
+  const b = formatBoard(res, new Date("2026-12-01T06:40:00Z").getTime(), "Deutsche Bahn (CC BY 4.0) · 07:40");
+  const lines = b.split("\n");
+  assert.equal(lines[0], "🚉 <b>Leipzig Hbf</b> · поезда DB");
+  assert.match(b, /⚠️ <i>Bauarbeiten Leipzig–Markkleeberg<\/i>/);
+  assert.match(b, /❌ <s>07:58<\/s> · 🚈 <b>S5X<\/b> → Gößnitz <b>отменён<\/b>/);
+  assert.match(b, /<b>12 мин<\/b> · 🚆 <b>RE6<\/b> → Chemnitz Hbf 🔴 \+7 · путь <b>14<\/b> 🔀 \(был 12\)  <i>07:52<\/i>/);
+  assert.match(b, /<a href="https:\/\/developers.deutschebahn.com\/db-api-marketplace\/apis\/">Deutsche Bahn<\/a> \(CC BY 4.0\) · 07:40/);
+  const ok = formatLifts("Leipzig Hbf", mapFacilities([{ equipmentnumber: 1, type: "ELEVATOR", state: "ACTIVE", stationnumber: 1 }]), "DB · 07:40");
+  assert.match(ok, /🟢 <b>Всё работает<\/b> · лифтов 1, эскалаторов 0/);
+  const bad = formatLifts("Leipzig Hbf", mapFacilities([{ equipmentnumber: 2, type: "ELEVATOR", state: "INACTIVE", stationnumber: 1, description: "zu Gleis 10", operationalResumeDate: "2026-12-03" }]), "DB");
+  assert.match(bad, /🔴 <b>Не работают: лифтов 1 из 1, эскалаторов 0 из 0<\/b>\n❌ лифт zu Gleis 10 · обещают к 2026-12-03/);
 });

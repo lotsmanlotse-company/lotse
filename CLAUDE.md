@@ -16,6 +16,10 @@ Claude writes all code. Talk to the owner in Russian, plain words, short answers
   thing kept is the owner's invite list of chat ids. Saved places, patrols and data collection stay
   owner-only. Today the bot is single-owner (first `/start` claims it) — keep new features easy to
   split into "owner" and "guest without storage".
+- **Message style «B — главное сверху»** (chosen 30.11.2026): first the action ("🚶 Выходите через
+  9 мин"), then vehicle + time + status dot (🟢 вовремя · 🟡 +1–2 · 🔴 +3 · ⚪️ без данных · ❌ отменён),
+  then arrival; details in an expandable quote; boards count down minutes; alerts are one bold line.
+  Formatters live in `cloud/src/format.ts` — new messages follow the same style.
 - **No invented data.** Times, lines, platforms come only from API answers, with source and time.
 - **Secrets never in the repo or chat.** Keys live in Claude Desktop extension settings (core)
   and GitHub Secrets → Worker secrets (cloud). The owner enters them; Claude never sees them.

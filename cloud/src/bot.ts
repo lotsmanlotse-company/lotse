@@ -2,18 +2,17 @@
 // Dependencies are injected so the whole flow can be tested without Cloudflare or the network.
 
 import type { Config } from "../../core/src/config.js";
-import { fetchDepartureBoard, fetchFacilities, mapBoard, mapFacilities, DB_ATTRIBUTION, MissingKeysError } from "../../core/src/db.js";
+import { fetchDepartureBoard, fetchFacilities, mapFacilities, MissingKeysError } from "../../core/src/db.js";
 import { HttpError } from "../../core/src/http.js";
 import { resolvePlace, type ResolvedPlace } from "../../core/src/places.js";
 import { berlinDate, clock, parseUserTime } from "../../core/src/time.js";
-import { mapItinerary, mapStopTime, TRANSITOUS_ATTRIBUTION, type MotisItinerary, type Transitous } from "../../core/src/transitous.js";
+import { mapItinerary, type MotisItinerary, type Transitous } from "../../core/src/transitous.js";
 import { HELP, matchSavedKey, parseIntent, type Filter, type Intent } from "./commands.js";
 import { CATEGORIES, categoryOfMode, CATEGORY_ORDER, describeFilter, isCategory, modesFor, type Category } from "../../core/src/modes.js";
-import { formatBoard, formatDepartures, formatLifts, formatRoute, icon, when } from "./format.js";
+import { changesText, formatBoard, formatDepartures, formatLifts, formatRoute, icon, leaveLine, status } from "./format.js";
 import { formatStats, inActiveHours, plural, MAX_TRACKED, nextSample, obsFromStopTimes, SAMPLE_EVERY_MS, toCsv, type Obs, type ObsStore, type TrackedStop } from "./obs.js";
 import { describePatrol, dueRun, nextFire, parsePatrol, type Patrol, type PatrolEnd } from "./patrol.js";
 import { esc, type Keyboard, type TgUpdate } from "./telegram.js";
-import { alertsA, alertsB, alertsC, depA, depB, depC, routeA, routeB, routeC } from "./design.js";
 import { activeLegs, applyTrip, createWatch, describeWatch, evaluate, isOver, nextCheck, type Watch } from "./watch.js";
 
 export interface Store {
@@ -212,13 +211,20 @@ async function routeAndSend(
     maxResults: 3,
     modes: modesFor(f.include, f.exclude),
   });
+  // For "к 9:00" the main option is the latest one that still arrives in time.
+  let its = res.itineraries.slice(0, 3);
+  const target = travelTime(t, now);
+  if (t.arriveBy && target) {
+    const main = pickOption(its, target.getTime(), true);
+    if (main) its = [main, ...its.filter((x) => x !== main)];
+  }
   const id = qid ?? d.newId();
   if (!qid) {
     const pend: Pending | Record<string, never> = t.time || t.tomorrow || t.arriveBy ? { target: "", time: t.time, arriveBy: t.arriveBy, tomorrow: t.tomorrow, at: 0 } : {};
     await d.store.put(`q:${id}`, { kind: "route", from, to, t: pend, savedAt: d.now() } satisfies Query);
   }
   const active = f.include?.length === 1 ? f.include[0] : undefined;
-  await sendPlan(chatId, d, res.itineraries.slice(0, 3), from.label, to.label, to.value, now, { qid: id, active, label: describeFilter(f.include, f.exclude) }, editId);
+  await sendPlan(chatId, d, its, from.label, to.label, to.value, now, { qid: id, active, label: describeFilter(f.include, f.exclude) }, editId);
 }
 
 async function sendPlan(
@@ -233,13 +239,12 @@ async function sendPlan(
   editId?: number,
 ): Promise<void> {
   const its = nearOptions(allIts);
-  const options = its.map((it) => mapItinerary(it, now));
   const pid = d.newId();
   const title = `${short(fromLabel)} → ${short(toLabel)}`;
   if (its.length) await d.store.put(`plan:${pid}`, { itineraries: its, title, toPlace, savedAt: d.now() } satisfies SavedPlan);
   const keyboard: Keyboard = its.length ? [its.map((_, i) => ({ text: `👁 Следить ${i + 1}`, callback_data: `w:${pid}:${i}` }))] : [];
   if (filter) keyboard.push(...filterRows(filter.qid, MAIN_CATS, filter.active));
-  await reply(d, chatId, formatRoute(fromLabel, toLabel, options, `${TRANSITOUS_ATTRIBUTION}, ${clock(now.toISOString())}`, filter?.label), keyboard.length ? keyboard : undefined, editId);
+  await reply(d, chatId, formatRoute(its, fromLabel, toLabel, now.getTime(), `Transitous · ${clock(now.toISOString())}`, filter?.label), keyboard.length ? keyboard : undefined, editId);
 }
 
 async function departuresAndSend(chatId: number, d: Deps, q: Extract<Query, { kind: "dep" }>, qid: string | undefined, f: Filter = {}, editId?: number): Promise<void> {
@@ -255,7 +260,7 @@ async function departuresAndSend(chatId: number, d: Deps, q: Extract<Query, { ki
   }
   const active = f.include?.length === 1 ? f.include[0] : undefined;
   const kb = q.present.length > 1 || active ? filterRows(id, q.present, active) : undefined;
-  await reply(d, chatId, formatDepartures(q.label, res.stopTimes.map((s) => mapStopTime(s, now)), `${TRANSITOUS_ATTRIBUTION}, ${clock(now.toISOString())}`, describeFilter(f.include, f.exclude)), kb, editId);
+  await reply(d, chatId, formatDepartures(q.label, res.stopTimes, now.getTime(), `Transitous · ${clock(now.toISOString())}`, describeFilter(f.include, f.exclude)), kb, editId);
 }
 
 async function startWatch(d: Deps, it: MotisItinerary, chatId: number, title: string, toPlace: string, trackStops = false): Promise<Watch | undefined> {
@@ -344,7 +349,7 @@ async function onIntent(intent: Intent, chatId: number, d: Deps): Promise<void> 
       const eva = /^80\d{5}$/.test(intent.station) ? intent.station : (await resolvePlace(d.tr, intent.station, { stopsOnly: true })).eva;
       if (!eva) throw new Error(`«${intent.station}» — не вокзал DB. Для трамваев и автобусов просто напишите название остановки.`);
       const res = await fetchDepartureBoard(d.cfg, eva, now, 60);
-      await d.tg.send(chatId, formatBoard(mapBoard(res, now), `${DB_ATTRIBUTION}, ${clock(now.toISOString())}`));
+      await d.tg.send(chatId, formatBoard(res, now.getTime(), `Deutsche Bahn (CC BY 4.0) · ${clock(now.toISOString())}`));
       return;
     }
     case "lifts": {
@@ -353,7 +358,7 @@ async function onIntent(intent: Intent, chatId: number, d: Deps): Promise<void> 
       const p = await resolvePlace(d.tr, intent.station, { stopsOnly: true });
       if (p.lat === undefined || p.lon === undefined) throw new Error(`Не нашёл «${intent.station}».`);
       const list = await fetchFacilities(d.cfg, { lat: p.lat, lon: p.lon });
-      await d.tg.send(chatId, formatLifts(p.label, mapFacilities(list), `${DB_ATTRIBUTION}, ${clock(now.toISOString())}`));
+      await d.tg.send(chatId, formatLifts(p.label, mapFacilities(list), `Deutsche Bahn (CC BY 4.0) · ${clock(now.toISOString())}`));
       return;
     }
 
@@ -482,41 +487,6 @@ async function onIntent(intent: Intent, chatId: number, d: Deps): Promise<void> 
       await d.tg.send(chatId, formatStats(rows, tracked, d.now()));
       return;
     }
-    case "design": {
-      await d.tg.typing(chatId);
-      const ps = await places(d);
-      const home = ps["дом"];
-      const work = ps["работа"] ?? ps["универ"];
-      const [from, to] =
-        home && work
-          ? [{ value: home.value, label: home.key }, { value: work.value, label: work.key }]
-          : await Promise.all(["Leipzig Hbf", "Connewitzer Kreuz"].map(async (q) => {
-              const p = await resolvePlace(d.tr, q);
-              return { value: p.routerValue, label: p.label };
-            }));
-      const stop = await resolvePlace(d.tr, "Leipzig Hbf", { stopsOnly: true });
-      const [plan, board] = await Promise.all([
-        d.tr.plan({ from: from.value, to: to.value, walkingSpeedKmh: d.cfg.walkingSpeedKmh, transferBufferMin: d.cfg.transferBufferMin, maxResults: 3 }),
-        d.tr.stopTimes({ stopId: stop.stopId, n: 10 }),
-      ]);
-      const its = nearOptions(plan.itineraries.slice(0, 3));
-      const t = d.now();
-      const src = `Transitous · ${clock(new Date(t).toISOString())}`;
-      await d.tg.send(
-        chatId,
-        "🎨 <b>Три варианта оформления</b> — на живых данных (оповещения — пример).\nПосмотрите на телефоне и напишите букву: <b>A</b>, <b>B</b> или <b>C</b>. Можно смешать: «маршрут как B, табло как A».",
-      );
-      for (const [r, dep, al] of [
-        [routeA, depA, alertsA],
-        [routeB, depB, alertsB],
-        [routeC, depC, alertsC],
-      ] as const) {
-        await d.tg.send(chatId, r(its, from.label, to.label, t, src));
-        await d.tg.send(chatId, dep(board.stopTimes, stop.label, t, src));
-        await d.tg.send(chatId, al());
-      }
-      return;
-    }
     case "export": {
       const rows = await d.obs.since("2000-01-01T00:00:00Z");
       if (!rows.length) {
@@ -575,7 +545,7 @@ async function onCallback(cbId: string, data: string, chatId: number, d: Deps, m
     await d.tg.answer(cbId, "Слежу 👁");
     const begin = new Date(w.start).getTime() - 45 * 60_000;
     const whenText = begin > d.now() ? `Начну проверять ${clockLabel(begin, d.now())}, за 45 мин до выхода.` : "Проверяю каждую минуту.";
-    await d.tg.send(chatId, `👁 Слежу: ${describeWatch(w)}\n${whenText} Напишу, если что-то изменится, и когда пора выходить.`, [
+    await d.tg.send(chatId, `👁 <b>Слежу</b> · ${describeWatch(w)}\n${whenText} Напишу, когда пора выходить и если что-то изменится.`, [
       [{ text: "✖️ Не следить", callback_data: `unw:${w.id}` }],
     ]);
     return;
@@ -744,16 +714,16 @@ async function tickPatrols(d: Deps, now: number, chatId: number): Promise<number
 
 function patrolSummary(it: MotisItinerary, title: string, now: Date): string {
   const m = mapItinerary(it, now);
-  const transit = (m.legs as Record<string, any>[]).filter((l) => l.mode !== "WALK");
+  const legs = m.legs as Record<string, any>[];
+  const transit = legs.filter((l) => l.mode !== "WALK");
   const issues = transit.filter((l) => l.cancelled || (l.departure?.delay_min ?? 0) >= 3);
-  const lines = [
-    `☀️ <b>${esc(title)}</b>: ${issues.length ? "⚠️ есть изменения" : "всё по плану"}`,
-    `Выход в <b>${esc(m.depart)}</b> → прибытие ${esc(m.arrive)} (${m.duration_min} мин)`,
-    ...transit.map((l) => `${icon(l.mode)} <b>${esc(l.line ?? "")}</b> ${when(l.departure, l.cancelled)} ${esc(short(l.from))}${l.from_platform ? ` · ${esc(l.from_platform)}` : ""}${l.cancelled ? " ❌" : ""}`),
-  ];
-  if (m.tightest_transfer_min !== undefined && m.tightest_transfer_min < 3) lines.push(`⚠️ Пересадка впритык: ${m.tightest_transfer_min} мин`);
-  lines.push("👁 Слежу за этой поездкой.");
-  return lines.join("\n");
+  const first = transit[0];
+  const out = [`☀️ <b>${esc(title)}</b> · ${issues.length ? "⚠️ есть изменения" : "🟢 всё по плану"}`, "", leaveLine(it.startTime, now.getTime())];
+  if (first) out.push(`${icon(first.mode)} <b>${esc(first.line)} → ${esc(first.headsign ?? "")}</b> в <b>${esc(first.departure.expected ?? first.departure.planned)}</b>  ${status(first.departure, first.cancelled)}`);
+  for (const l of issues.filter((x) => x !== first)) out.push(`${icon(l.mode)} <b>${esc(l.line)}</b> ${status(l.departure, l.cancelled)} · ${esc(short(l.from))}`);
+  if (m.changes > 0) out.push(`🔁 ${changesText(m.changes)} · запас от <b>${m.tightest_transfer_min ?? 0} мин</b>${(m.tightest_transfer_min ?? 0) < 3 ? " ⚠️ впритык" : ""}`);
+  out.push(`🏁 Приедете в <b>${esc(m.arrive)}</b>`, "", "👁 Слежу за поездкой — напишу, если что-то изменится.");
+  return out.join("\n");
 }
 
 async function tickSampling(d: Deps, now: number): Promise<number> {

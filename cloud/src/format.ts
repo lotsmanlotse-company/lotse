@@ -1,121 +1,230 @@
-// Turns Lotse Core answers into short Telegram messages (HTML).
+// Message style «B — главное сверху» (chosen 30.11.2026): first the action ("выходите через 9 мин"),
+// then the vehicle and arrival, details folded away; boards count down minutes.
 
-import type { mapBoard, mapFacilities } from "../../core/src/db.js";
-import type { mapItinerary, mapStopTime, TimeInfo } from "../../core/src/transitous.js";
+import type { ObResponse } from "../../core/src/db.js";
+import { mapBoard, type mapFacilities } from "../../core/src/db.js";
+import { clockWithDay } from "../../core/src/time.js";
+import { lineName, mapItinerary, type MotisItinerary, type MotisStopTime, type TimeInfo } from "../../core/src/transitous.js";
 import { esc } from "./telegram.js";
 
-type Itin = ReturnType<typeof mapItinerary>;
-type StopRow = ReturnType<typeof mapStopTime>;
-type Board = ReturnType<typeof mapBoard>;
 type Lifts = ReturnType<typeof mapFacilities>;
+type Leg = Record<string, any>;
 
 const MODE_ICON: Record<string, string> = {
   TRAM: "🚋",
   BUS: "🚌",
+  COACH: "🚌",
   SUBURBAN: "🚈",
   REGIONAL_RAIL: "🚆",
   REGIONAL_FAST_RAIL: "🚆",
   RAIL: "🚆",
+  NIGHT_RAIL: "🚆",
   LONG_DISTANCE: "🚄",
   HIGHSPEED_RAIL: "🚄",
-  NIGHT_RAIL: "🚆",
   SUBWAY: "🚇",
   METRO: "🚇",
   FERRY: "⛴",
-  COACH: "🚌",
   ODM: "🚕",
   WALK: "🚶",
 };
+const NUM = ["①", "②", "③", "④", "⑤", "⑥"];
 
 export function icon(mode: string): string {
   return MODE_ICON[mode] ?? "🚉";
 }
 
-/** "21:37 (+7)" / "21:30" / "<s>21:30</s>" — expected time first, delay in brackets. */
+export const short = (s: string) => s.replace(/^Leipzig,\s*/i, "").replace(/\s*\((Tram\/Bus|Tram|Bus)\)$/i, "");
+
+/** 🟢 on time · 🟡 +1–2 · 🔴 +3 and more · ⚪️ no live data · ❌ cancelled */
+export function dot(delay: number | undefined, cancelled?: boolean): string {
+  if (cancelled) return "❌";
+  if (delay === undefined) return "⚪️";
+  if (delay <= 0) return "🟢";
+  if (delay <= 2) return "🟡";
+  return "🔴";
+}
+
+export function delayTxt(delay: number | undefined, cancelled?: boolean): string {
+  if (cancelled) return "отменён";
+  if (delay === undefined) return "по расписанию";
+  if (delay === 0) return "вовремя";
+  return delay > 0 ? `+${delay} мин` : `${delay} мин`;
+}
+
+/** Status after a time: "🟡 +1 мин", "🟢 вовремя". */
+export function status(t: TimeInfo, cancelled?: boolean): string {
+  return `${dot(t.delay_min, cancelled)} ${delayTxt(t.delay_min, cancelled)}`;
+}
+
+/** Kept for short one-line uses: "21:37 (+7)". */
 export function when(t: TimeInfo, cancelled?: boolean): string {
   const shown = t.expected ?? t.planned ?? "?";
   if (cancelled) return `<s>${esc(t.planned ?? shown)}</s>`;
   const d = t.delay_min;
-  if (d === undefined) return esc(shown);
-  if (d === 0) return `${esc(shown)}`;
+  if (!d) return esc(shown);
   return `${esc(shown)} <b>(${d > 0 ? "+" : ""}${d})</b>`;
 }
 
-function changesText(n: number): string {
-  if (n === 0) return "без пересадок";
-  if (n === 1) return "1 пересадка";
-  if (n < 5) return `${n} пересадки`;
-  return `${n} пересадок`;
+export function changesText(n: number): string {
+  return n === 0 ? "без пересадок" : n === 1 ? "1 пересадка" : n < 5 ? `${n} пересадки` : `${n} пересадок`;
 }
 
-function shortStop(name: string): string {
-  return name.replace(/^Leipzig,\s*/i, "").replace(/\s*\((Tram\/Bus|Tram|Bus)\)$/i, "");
+/** Source with clickable attribution: "Transitous · 22:17". */
+export function sourceLine(src: string): string {
+  return `<i>${esc(src)
+    .replace("Transitous", '<a href="https://transitous.org/sources/">Transitous</a>')
+    .replace("Deutsche Bahn", '<a href="https://developers.deutschebahn.com/db-api-marketplace/apis/">Deutsche Bahn</a>')}</i>`;
 }
 
-export function formatRoute(fromLabel: string, toLabel: string, options: Itin[], source: string, filter?: string): string {
-  if (!options.length)
+function minutesFrom(iso: string, now: number): number {
+  return Math.round((new Date(iso).getTime() - now) / 60_000);
+}
+
+/** The first line of a route: what to do and when. */
+export function leaveLine(iso: string, now: number): string {
+  const m = minutesFrom(iso, now);
+  const at = clockWithDay(iso, new Date(now)) ?? "";
+  if (m <= 0) return `🚶 <b>Выходите сейчас</b>`;
+  if (m < 60) return `🚶 <b>Выходите через ${m} мин</b> · в ${esc(at)}`;
+  if (m < 180) return `🚶 <b>Выходите через ${Math.floor(m / 60)} ч ${m % 60} мин</b> · в ${esc(at)}`;
+  return `🚶 <b>Выход в ${esc(at)}</b>`;
+}
+
+/** "4 мин", "сейчас", "1 ч 05" — for boards. */
+function countdown(iso: string, now: number): string {
+  const m = minutesFrom(iso, now);
+  if (m <= 0) return "сейчас";
+  if (m < 60) return `${m} мин`;
+  return `${Math.floor(m / 60)} ч ${String(m % 60).padStart(2, "0")}`;
+}
+
+// ---------- routes ----------
+
+export function formatRoute(its: MotisItinerary[], fromLabel: string, toLabel: string, now: number, source: string, filter?: string): string {
+  const head = `🧭 <b>${esc(short(fromLabel))} → ${esc(short(toLabel))}</b>${filter ? ` · ${esc(filter)}` : ""}`;
+  if (!its.length)
     return filter
-      ? `<b>${esc(shortStop(fromLabel))} → ${esc(shortStop(toLabel))}</b> · ${esc(filter)}\nТак доехать не получится. Выберите другой транспорт кнопками ниже.`
+      ? `${head}\nТак доехать не получится. Выберите другой транспорт кнопками ниже.`
       : `Маршрутов от «${esc(fromLabel)}» до «${esc(toLabel)}» не нашёл. Попробуйте другое время или уточните места.`;
-  const lines: string[] = [`<b>${esc(shortStop(fromLabel))} → ${esc(shortStop(toLabel))}</b>${filter ? ` · ${esc(filter)}` : ""}`];
-  options.forEach((o, i) => {
-    const warn = o.tightest_transfer_min !== undefined && o.tightest_transfer_min < 3 ? ` ⚠️ пересадка ${o.tightest_transfer_min} мин` : "";
-    const rt = o.realtime_coverage === "schedule_only" ? " · только расписание" : "";
-    lines.push("", `<b>${i + 1})</b> ${esc(o.depart)} → ${esc(o.arrive)} · ${o.duration_min} мин · ${changesText(o.changes)}${warn}${rt}`);
-    for (const l of o.legs as Record<string, any>[]) {
-      if (l.mode === "WALK") {
-        if (l.minutes >= 1) lines.push(`   🚶 ${l.minutes} мин${l.meters ? ` (${l.meters} м)` : ""}`);
-        continue;
-      }
-      const canc = l.cancelled ? " ❌ <b>отменён</b>" : "";
-      const plat = l.from_platform ? ` · ${esc(l.from_platform)}` : "";
-      lines.push(
-        `   ${icon(l.mode)} <b>${esc(l.line ?? "")}</b> ${esc(l.headsign ?? "")}${canc}`,
-        `      ${when(l.departure, l.cancelled)} ${esc(shortStop(l.from))}${plat} → ${when(l.arrival, l.cancelled)} ${esc(shortStop(l.to))}`,
-      );
+
+  const best = its[0];
+  const m = mapItinerary(best, new Date(now));
+  const legs = m.legs as Leg[];
+  const transit = legs.filter((l) => l.mode !== "WALK");
+  const first = transit[0];
+  const walk0 = legs[0]?.mode === "WALK" ? legs[0].minutes : 0;
+  const out = [head, "", leaveLine(best.startTime, now)];
+
+  if (first) {
+    if (first.cancelled) out.push(`❌ <b>${esc(first.line)} → ${esc(first.headsign ?? "")} отменён</b>`);
+    else out.push(`${icon(first.mode)} <b>${esc(first.line)} → ${esc(first.headsign ?? "")}</b> в <b>${esc(first.departure.expected ?? first.departure.planned)}</b>  ${status(first.departure)}`);
+    out.push(`📍 ${esc(short(first.from))}${first.from_platform ? `, ${esc(first.from_platform)}` : ""}${walk0 ? ` · ${walk0} мин пешком` : ""}`);
+  } else {
+    out.push(`Только пешком: ${m.duration_min} мин`);
+  }
+  if (m.changes > 0 && m.transfers?.length) {
+    const tight = m.tightest_transfer_min ?? 0;
+    out.push(`🔁 ${changesText(m.changes)} · запас от <b>${tight} мин</b>${tight < 3 ? " ⚠️ впритык" : ""}`);
+  }
+  out.push(`🏁 Приедете в <b>${esc(m.arrive)}</b> · ${m.duration_min} мин в пути`);
+  if (m.realtime_coverage === "schedule_only") out.push(`⚪️ Данных в реальном времени нет — по расписанию`);
+  const alerts = [...new Set(transit.flatMap((l) => l.alerts ?? []))];
+  if (alerts.length) out.push(`⚠️ <i>${esc(alerts[0])}</i>`);
+
+  if (transit.length) {
+    const steps = legs
+      .map((l) =>
+        l.mode === "WALK"
+          ? l.minutes >= 1
+            ? `🚶 ${l.minutes} мин${l.meters ? ` (${l.meters} м)` : ""}`
+            : ""
+          : `${icon(l.mode)} <b>${esc(l.line)}</b> ${esc(l.departure.expected ?? l.departure.planned)} ${esc(short(l.from))}${l.from_platform ? ` (${esc(l.from_platform)})` : ""} → ${esc(l.arrival.expected ?? l.arrival.planned)} ${esc(short(l.to))}${l.cancelled ? " ❌" : l.departure.delay_min ? ` ${dot(l.departure.delay_min)} +${l.departure.delay_min}` : ""}`,
+      )
+      .filter(Boolean);
+    out.push(`<blockquote expandable>Весь путь ①\n${steps.join("\n")}</blockquote>`);
+  }
+
+  if (its.length > 1) {
+    out.push("<b>Другие варианты</b>");
+    its.slice(1).forEach((it, i) => {
+      const o = mapItinerary(it, new Date(now));
+      const t = (o.legs as Leg[]).filter((l) => l.mode !== "WALK");
+      const worst = Math.max(0, ...t.map((l) => l.departure.delay_min ?? 0));
+      const live = t.some((l) => l.realtime);
+      out.push(`${NUM[i + 1]} ${esc(o.depart)} → ${esc(o.arrive)} · ${t.map((l) => `${icon(l.mode)}${esc(l.line)}`).join(" ")} · ${o.duration_min} мин ${dot(live ? worst : undefined, t.some((l) => l.cancelled))}`);
+    });
+  }
+  out.push("", sourceLine(source));
+  return out.join("\n");
+}
+
+// ---------- departures ----------
+
+export function formatDepartures(stopLabel: string, sts: MotisStopTime[], now: number, source: string, filter?: string): string {
+  const head = `🚉 <b>${esc(short(stopLabel))}</b>${filter ? ` · ${esc(filter)}` : ""}`;
+  if (!sts.length) return `${head}\nВ ближайшее время ничего не уходит.`;
+  const out = [head, ""];
+  for (const st of sts) {
+    const p = st.place;
+    const sched = p.scheduledDeparture ?? p.scheduledArrival ?? p.departure ?? "";
+    const act = p.departure ?? p.arrival ?? sched;
+    const cancelled = !!(st.cancelled || st.tripCancelled || p.cancelled);
+    const delay = st.realTime ? Math.round((new Date(act).getTime() - new Date(sched).getTime()) / 60_000) : undefined;
+    const line = esc(lineName(st) ?? st.mode);
+    const plat = p.track ?? p.description?.replace(/^Steig\s+/i, "Steig ");
+    if (cancelled) {
+      out.push(`❌ <s>${esc(clockWithDay(sched, new Date(now)))}</s> · ${icon(st.mode)} <b>${line}</b> → ${esc(st.headsign ?? "")} <b>отменён</b>`);
+      continue;
     }
+    const late = delay && delay > 0 ? ` ${dot(delay)} +${delay}` : "";
+    out.push(`<b>${countdown(act, now)}</b> · ${icon(st.mode)} <b>${line}</b> → ${esc(st.headsign ?? "")}${late}  <i>${esc(clockWithDay(act, new Date(now)))}${plat ? ` · ${esc(plat)}` : ""}</i>`);
+  }
+  out.push("", sourceLine(source));
+  return out.join("\n");
+}
+
+// ---------- DB board ----------
+
+function trainIcon(type: string): string {
+  if (type.includes("SEV")) return "🚌";
+  if (type.startsWith("CITY_TRAIN")) return "🚈";
+  if (type.startsWith("HIGH_SPEED") || type.startsWith("INTERCITY")) return "🚄";
+  return "🚆";
+}
+
+export function formatBoard(res: ObResponse, now: number, source: string): string {
+  const b = mapBoard(res, new Date(now));
+  const out = [`🚉 <b>${esc(b.station ?? "Вокзал")}</b> · поезда DB`, ""];
+  if (b.station_messages?.length) out.push(...b.station_messages.slice(0, 2).map((m) => `⚠️ <i>${esc(m)}</i>`), "");
+  b.departures.slice(0, 15).forEach((d, i) => {
+    const raw = res.departures[i];
+    const plat = d.platform_changed ? ` · путь <b>${esc(d.platform)}</b> 🔀 (был ${esc(d.platform_changed.split(" → ")[0])})` : d.platform ? ` · путь ${esc(d.platform)}` : "";
+    const sev = d.type.includes("SEV") ? " · 🚌 автобус вместо поезда" : "";
+    if (d.cancelled) {
+      out.push(`❌ <s>${esc(d.time.planned)}</s> · ${trainIcon(d.type)} <b>${esc(d.train)}</b> → ${esc(d.destination ?? "")} <b>отменён</b>`);
+    } else {
+      const late = d.time.delay_min && d.time.delay_min > 0 ? ` ${dot(d.time.delay_min)} +${d.time.delay_min}` : "";
+      out.push(`<b>${countdown(raw.time, now)}</b> · ${trainIcon(d.type)} <b>${esc(d.train)}</b> → ${esc(d.destination ?? "")}${late}${plat}${sev}  <i>${esc(d.time.expected ?? d.time.planned)}</i>`);
+    }
+    if (d.messages?.length && (d.cancelled || d.time.delay_min || d.platform_changed)) out.push(`      <i>${esc(d.messages[0])}</i>`);
   });
-  lines.push("", `<i>${esc(source)}</i>`);
-  return lines.join("\n");
+  out.push("", sourceLine(source));
+  return out.join("\n");
 }
 
-export function formatDepartures(stopLabel: string, rows: StopRow[], source: string, filter?: string): string {
-  if (!rows.length) return `С «${esc(stopLabel)}» в ближайшее время ничего не уходит${filter ? ` (${esc(filter)})` : ""}.`;
-  const lines = [`<b>${esc(shortStop(stopLabel))}</b> — отправления${filter ? ` · ${esc(filter)}` : ""}`];
-  for (const r of rows) {
-    const plat = r.platform ? ` · ${esc(r.platform)}` : "";
-    const canc = r.cancelled ? " ❌" : "";
-    lines.push(`${when(r.time, r.cancelled)} ${icon(r.mode)} <b>${esc(r.line ?? "")}</b> → ${esc(r.direction ?? "")}${plat}${canc}`);
-  }
-  lines.push("", `<i>${esc(source)}</i>`);
-  return lines.join("\n");
-}
-
-export function formatBoard(b: Board, source: string): string {
-  const lines = [`<b>${esc(b.station ?? "Вокзал")}</b> — поезда DB`];
-  if (b.station_messages?.length) lines.push(...b.station_messages.map((m) => `⚠️ ${esc(m)}`), "");
-  for (const d of b.departures.slice(0, 15)) {
-    const t = d.cancelled ? `<s>${esc(d.time.planned)}</s>` : d.time.delay_min ? `${esc(d.time.expected)} <b>(+${d.time.delay_min})</b>` : esc(d.time.planned);
-    const plat = d.platform_changed ? ` · путь <b>${esc(d.platform_changed)}</b> 🔀` : d.platform ? ` · путь ${esc(d.platform)}` : "";
-    const canc = d.cancelled ? " ❌ <b>отменён</b>" : "";
-    const sev = d.type.includes("SEV") ? " 🚌 замена автобусом" : "";
-    lines.push(`${t} <b>${esc(d.train)}</b> → ${esc(d.destination ?? "")}${plat}${canc}${sev}`);
-    if (d.messages?.length && (d.cancelled || d.time.delay_min || d.platform_changed)) lines.push(`      <i>${esc(d.messages[0])}</i>`);
-  }
-  lines.push("", `<i>${esc(source)}</i>`);
-  return lines.join("\n");
-}
+// ---------- lifts ----------
 
 export function formatLifts(station: string, l: Lifts, source: string): string {
   const s = l.summary;
-  if (s.elevators_total + s.escalators_total === 0) return `На «${esc(station)}» в данных DB нет лифтов и эскалаторов.`;
-  const head =
-    s.elevators_out + s.escalators_out === 0
-      ? `✅ Все работают: лифтов ${s.elevators_total}, эскалаторов ${s.escalators_total}.`
-      : `⚠️ Не работают: лифтов ${s.elevators_out} из ${s.elevators_total}, эскалаторов ${s.escalators_out} из ${s.escalators_total}.`;
+  if (s.elevators_total + s.escalators_total === 0) return `🛗 <b>${esc(short(station))}</b>\nВ данных DB нет лифтов и эскалаторов.`;
   const broken = l.facilities.filter((f) => f.state !== "работает");
-  const lines = [`<b>${esc(shortStop(station))}</b> — лифты и эскалаторы`, head];
-  for (const f of broken) lines.push(`• ${esc(f.type)} ${esc(f.where)}: ${esc(f.state)}${f.back_on ? `, обещают к ${esc(f.back_on)}` : ""}`);
-  lines.push("", `<i>${esc(source)} · только оборудование DB</i>`);
-  return lines.join("\n");
+  const out = [`🛗 <b>${esc(short(station))}</b>`, ""];
+  out.push(
+    s.elevators_out + s.escalators_out === 0
+      ? `🟢 <b>Всё работает</b> · лифтов ${s.elevators_total}, эскалаторов ${s.escalators_total}`
+      : `🔴 <b>Не работают: лифтов ${s.elevators_out} из ${s.elevators_total}, эскалаторов ${s.escalators_out} из ${s.escalators_total}</b>`,
+  );
+  for (const f of broken) out.push(`❌ ${esc(f.type)} ${esc(f.where)}${f.back_on ? ` · обещают к ${esc(f.back_on)}` : ""}`);
+  out.push("", sourceLine(`${source} · только оборудование DB`));
+  return out.join("\n");
 }
