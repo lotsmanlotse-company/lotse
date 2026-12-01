@@ -15,20 +15,24 @@ export interface Category {
   group: PlaceGroup;
   /** Overpass selectors (one or more statements), `{a}` = the area filter. */
   select: string;
+  /** The same kind among the base map's place dots (OpenMapTiles `subclass`), for instant results. */
+  tile: string[];
+  /** Only names like this (sushi is a cuisine, which the map tiles do not carry). */
+  tileName?: RegExp;
 }
 
 export const CATEGORIES: Category[] = [
-  { key: "coffee", label: "Кофе", emoji: "☕", group: "food", select: `nwr["amenity"="cafe"]["name"]({a});` },
-  { key: "sushi", label: "Суши", emoji: "🍣", group: "food", select: `nwr["cuisine"~"sushi|japanese|poke",i]["name"]({a});` },
-  { key: "food", label: "Поесть", emoji: "🍽", group: "food", select: `nwr["amenity"~"^(restaurant|fast_food|food_court)$"]["name"]({a});` },
-  { key: "bakery", label: "Пекарни", emoji: "🥐", group: "food", select: `nwr["shop"~"^(bakery|pastry|confectionery)$"]["name"]({a});` },
-  { key: "bar", label: "Бары", emoji: "🍺", group: "food", select: `nwr["amenity"~"^(bar|pub|biergarten)$"]["name"]({a});` },
-  { key: "grocery", label: "Продукты", emoji: "🛒", group: "shop", select: `nwr["shop"~"^(supermarket|convenience|greengrocer)$"]["name"]({a});` },
-  { key: "shopping", label: "Шопинг", emoji: "🛍", group: "shop", select: `nwr["shop"~"^(mall|department_store|clothes|shoes|books|electronics)$"]["name"]({a});` },
-  { key: "cinema", label: "Кино", emoji: "🎬", group: "culture", select: `nwr["amenity"="cinema"]["name"]({a});` },
-  { key: "culture", label: "Музеи и театры", emoji: "🎭", group: "culture", select: `nwr["amenity"~"^(theatre|arts_centre|concert_hall)$"]["name"]({a});nwr["tourism"~"^(museum|gallery)$"]["name"]({a});` },
-  { key: "park", label: "Парки", emoji: "🌳", group: "green", select: `nwr["leisure"~"^(park|garden)$"]["name"]({a});` },
-  { key: "pharmacy", label: "Аптеки", emoji: "💊", group: "health", select: `nwr["amenity"="pharmacy"]({a});` },
+  { key: "coffee", label: "Кофе", emoji: "☕", group: "food", select: `nwr["amenity"="cafe"]["name"]({a});`, tile: ["cafe"] },
+  { key: "sushi", label: "Суши", emoji: "🍣", group: "food", select: `nwr["cuisine"~"sushi|japanese|poke",i]["name"]({a});`, tile: ["restaurant", "fast_food"], tileName: /sushi|japan|nippon|tokyo|sakura|maki|poke|ramen|asia/i },
+  { key: "food", label: "Поесть", emoji: "🍽", group: "food", select: `nwr["amenity"~"^(restaurant|fast_food|food_court)$"]["name"]({a});`, tile: ["restaurant", "fast_food", "food_court"] },
+  { key: "bakery", label: "Пекарни", emoji: "🥐", group: "food", select: `nwr["shop"~"^(bakery|pastry|confectionery)$"]["name"]({a});`, tile: ["bakery", "pastry", "confectionery"] },
+  { key: "bar", label: "Бары", emoji: "🍺", group: "food", select: `nwr["amenity"~"^(bar|pub|biergarten)$"]["name"]({a});`, tile: ["bar", "pub", "biergarten"] },
+  { key: "grocery", label: "Продукты", emoji: "🛒", group: "shop", select: `nwr["shop"~"^(supermarket|convenience|greengrocer)$"]["name"]({a});`, tile: ["supermarket", "convenience", "greengrocer"] },
+  { key: "shopping", label: "Шопинг", emoji: "🛍", group: "shop", select: `nwr["shop"~"^(mall|department_store|clothes|shoes|books|electronics)$"]["name"]({a});`, tile: ["mall", "department_store", "clothes", "shoes", "books", "electronics"] },
+  { key: "cinema", label: "Кино", emoji: "🎬", group: "culture", select: `nwr["amenity"="cinema"]["name"]({a});`, tile: ["cinema"] },
+  { key: "culture", label: "Музеи и театры", emoji: "🎭", group: "culture", select: `nwr["amenity"~"^(theatre|arts_centre|concert_hall)$"]["name"]({a});nwr["tourism"~"^(museum|gallery)$"]["name"]({a});`, tile: ["theatre", "arts_centre", "concert_hall", "museum", "gallery"] },
+  { key: "park", label: "Парки", emoji: "🌳", group: "green", select: `nwr["leisure"~"^(park|garden)$"]["name"]({a});`, tile: ["park", "garden"] },
+  { key: "pharmacy", label: "Аптеки", emoji: "💊", group: "health", select: `nwr["amenity"="pharmacy"]({a});`, tile: ["pharmacy"] },
 ];
 
 export interface Place {
@@ -114,7 +118,9 @@ const CUISINE: Record<string, string> = {
 };
 
 /** Overpass servers, tried in order (the first is the main one, the others are public mirrors). */
-export const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"];
+export const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+/** The main server can take most of a minute when busy; the map's own dots show meanwhile. */
+const TIMEOUT_MS = [45_000, 25_000];
 
 export interface OverpassElement {
   type: string;
@@ -209,9 +215,9 @@ export class PlaceSearch {
 
   async run(query: string): Promise<OverpassElement[]> {
     let last: unknown;
-    for (const ep of OVERPASS) {
+    for (const [i, ep] of OVERPASS.entries()) {
       try {
-        const res = await withTimeout(this.fetcher(ep, { method: "POST", headers: { "User-Agent": this.ua, "Content-Type": "application/x-www-form-urlencoded" }, body: `data=${encodeURIComponent(query)}` }), 25_000);
+        const res = await withTimeout(this.fetcher(ep, { method: "POST", headers: { "User-Agent": this.ua, "Content-Type": "application/x-www-form-urlencoded" }, body: `data=${encodeURIComponent(query)}` }), TIMEOUT_MS[i] ?? 25_000);
         if (!res.ok) {
           last = new Error(`Overpass ${res.status}`);
           continue;
@@ -255,6 +261,42 @@ export class PlaceSearch {
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   // A JS timer may not fire with the screen off; place search only runs on screen, so this is fine.
   return Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error("Overpass: нет ответа")), ms))]);
+}
+
+/** A dot of the base map (OpenMapTiles `poi`), as the map itself rendered it. */
+export interface TileFeature {
+  name?: string;
+  subclass?: string;
+  lat: number;
+  lon: number;
+}
+
+/**
+ * Instant results from what the map already shows: names and kinds, no hours yet (OpenStreetMap
+ * fills those in a moment later).
+ */
+export function fromTiles(features: TileFeature[], cat: Category, from: { lat: number; lon: number }, walkKmh = 5): Place[] {
+  const seen = new Set<string>();
+  const out: Place[] = [];
+  for (const f of features) {
+    if (!f.name || !f.subclass || !cat.tile.includes(f.subclass)) continue;
+    if (cat.tileName && !cat.tileName.test(f.name)) continue;
+    const key = `${f.name}|${Math.round(f.lat * 2000)}|${Math.round(f.lon * 2000)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const distM = Math.round(distanceM(from, f));
+    out.push({
+      id: `tile/${key}`,
+      name: f.name,
+      lat: f.lat,
+      lon: f.lon,
+      group: groupOf(f.subclass) ?? cat.group,
+      kind: KIND[f.subclass] ?? f.subclass.replace(/_/g, " "),
+      distM,
+      walkMin: Math.max(1, Math.round((distM * 1.3) / ((walkKmh * 1000) / 60))),
+    });
+  }
+  return rankPlaces(out).slice(0, 40);
 }
 
 export function distText(m: number): string {

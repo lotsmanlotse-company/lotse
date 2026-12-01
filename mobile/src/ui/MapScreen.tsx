@@ -10,13 +10,13 @@ import { Camera, GeoJSONSource, Layer, LocationManager, Map, NativeUserLocation,
 import { boundsOf, LAYER_SOURCES, layerSpecs, LEIPZIG, toGeoJSON } from "../../../cloud/app/mapdata";
 import { lotseStyle, PLACE_GROUPS } from "../../../cloud/app/style";
 import { distanceM } from "../../../core/src/places";
-import { CATEGORIES, distText, type Place } from "../places";
+import { CATEGORIES, distText, fromTiles, type Place, type TileFeature } from "../places";
 import { askLocation, engine, hasLocation, useClock, useEngine } from "../app";
 import type { Found } from "../data";
 import { tripNow } from "../status";
 import { TABULAR, useTheme } from "../theme";
 import { Button, Chip, s as bs } from "./bits";
-import { runSearch } from "./Home";
+import { locate, runSearch } from "./Home";
 
 interface Picked {
   lat: number;
@@ -150,15 +150,42 @@ export function MapScreen({ goTrip }: { goTrip: () => void }) {
 
   const myPos = () => (me ? { lat: me.coords.latitude, lon: me.coords.longitude } : engine.fix ? { lat: engine.fix.lat, lon: engine.fix.lon } : undefined);
 
+  /** The base map's place dots on screen right now (street zoom), for instant results. */
+  const dotsOnScreen = async (): Promise<TileFeature[]> => {
+    try {
+      const feats = (await mapRef.current?.queryRenderedFeatures({ layers: ["place-dot-top", "place-dot"] })) ?? [];
+      return feats.flatMap((f) => {
+        const g = f.geometry as GeoJSON.Point | undefined;
+        const p = (f.properties ?? {}) as Record<string, any>;
+        return g?.type === "Point" ? [{ name: p["name:de"] ?? p.name, subclass: p.subclass, lat: g.coordinates[1], lon: g.coordinates[0] }] : [];
+      });
+    } catch {
+      return [];
+    }
+  };
+
   /** Around you when the map shows where you are, else around the map's centre. */
+  const startSearch = async (key: string, at: { lat: number; lon: number }, aroundMe: boolean) => {
+    const cat = CATEGORIES.find((c) => c.key === key);
+    if (!cat) return;
+    setPick(undefined);
+    setListOpen(true);
+    setFollow(undefined);
+    // Street zoom around the spot, so the map's own dots for this kind are drawn and can be read.
+    const zoom = await mapRef.current?.getZoom().catch(() => 0);
+    if ((zoom ?? 0) < 15.5) {
+      cam.current?.easeTo({ center: [at.lon, at.lat], zoom: 16, duration: 500 });
+      await new Promise((r) => setTimeout(r, 1300));
+    }
+    const quick = fromTiles(await dotsOnScreen(), cat, at, engine.settings.walkKmh);
+    void engine.findPlaces(key, at, aroundMe, quick);
+  };
+
   const findPlaces = (key: string) => {
     const mine = myPos();
     const c = center.current;
     const aroundMe = !!mine && distanceM(mine, c) < 1500;
-    setPick(undefined);
-    setListOpen(true);
-    setFollow(undefined);
-    void engine.findPlaces(key, aroundMe ? mine! : c, aroundMe);
+    void startSearch(key, aroundMe ? mine! : c, aroundMe);
   };
 
   // Chips on the trip screen open the map with a search waiting.
@@ -166,9 +193,10 @@ export function MapScreen({ goTrip }: { goTrip: () => void }) {
     if (!e.pendingCategory || !loaded) return;
     const key = e.pendingCategory;
     engine.setPendingCategory(undefined);
-    const mine = myPos();
-    if (mine) cam.current?.flyTo({ center: [mine.lon, mine.lat], zoom: 15, duration: 600 });
-    void engine.findPlaces(key, mine ?? center.current, !!mine);
+    void (async () => {
+      const mine = myPos() ?? (await locate().catch(() => undefined));
+      void startSearch(key, mine ?? center.current, !!mine);
+    })();
   }, [e.pendingCategory, loaded]);
 
   // New results: show them all.
@@ -346,6 +374,7 @@ export function MapScreen({ goTrip }: { goTrip: () => void }) {
             </Pressable>
           </Pressable>
           {fs.busy && !fs.places.length ? <ActivityIndicator color={t.ink} style={{ marginBottom: 16 }} /> : null}
+          {fs.busy && fs.places.length ? <Text style={{ color: t.grey, fontSize: 13, paddingHorizontal: 16, paddingBottom: 6 }}>Уточняю часы работы в OpenStreetMap…</Text> : null}
           {!!fs.error && <Text style={{ color: t.grey, fontSize: 15, paddingHorizontal: 16, paddingBottom: 14 }}>{fs.error}</Text>}
           {listOpen && (
             <ScrollView style={{ paddingHorizontal: 16 }} contentContainerStyle={{ paddingBottom: 14 }}>

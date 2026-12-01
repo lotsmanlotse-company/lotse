@@ -42,8 +42,8 @@ test("Overpass queries", () => {
 test("search falls back to the mirror and widens the circle when there are few results", async () => {
   const calls: string[] = [];
   const s = new PlaceSearch("Lotse/test", async (url, init) => {
-    calls.push(`${url.includes("private") ? "mirror" : "main"} ${decodeURIComponent(init.body).match(/around:(\d+)/)?.[1]}`);
-    if (!url.includes("private")) return { ok: false, status: 504, json: async () => ({}) };
+    calls.push(`${url.includes("kumi") ? "mirror" : "main"} ${decodeURIComponent(init.body).match(/around:(\d+)/)?.[1]}`);
+    if (!url.includes("kumi")) return { ok: false, status: 504, json: async () => ({}) };
     const around = decodeURIComponent(init.body).includes("around:1200");
     return { ok: true, status: 200, json: async () => ({ elements: around ? [] : [{ type: "node", id: 9, lat: 51.35, lon: 12.38, tags: { amenity: "cinema", name: "Passage Kinos", opening_hours: "Mo-Su 14:00-23:30" } }] }) };
   });
@@ -52,4 +52,21 @@ test("search falls back to the mirror and widens the circle when there are few r
   assert.equal(r.radiusM, 3500);
   assert.equal(r.places[0].name, "Passage Kinos");
   assert.deepEqual(r.places[0].open, { open: true, text: "до 23:30" });
+});
+
+import { fromTiles } from "../src/places.js";
+
+test("instant results from the map's own dots: kind filter, sushi by name, no duplicates", () => {
+  const feats = [
+    { name: "Kaffeehaus Riquet", subclass: "cafe", lat: 51.3407, lon: 12.3741 },
+    { name: "Kaffeehaus Riquet", subclass: "cafe", lat: 51.34071, lon: 12.37411 },
+    { name: "Sakura Sushi", subclass: "restaurant", lat: 51.3326, lon: 12.3738 },
+    { name: "Zum Wilden Mann", subclass: "restaurant", lat: 51.3399, lon: 12.3747 },
+    { name: "Lidl", subclass: "supermarket", lat: 51.3376, lon: 12.374 },
+  ];
+  const coffee = fromTiles(feats, CATEGORIES.find((c) => c.key === "coffee")!, MARKT);
+  assert.deepEqual(coffee.map((p) => p.name), ["Kaffeehaus Riquet"]);
+  assert.equal(coffee[0].open, undefined, "no hours from tiles");
+  const sushi = fromTiles(feats, CATEGORIES.find((c) => c.key === "sushi")!, MARKT);
+  assert.deepEqual(sushi.map((p) => p.name), ["Sakura Sushi"]);
 });

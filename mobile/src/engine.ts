@@ -29,6 +29,8 @@ export interface FoundState {
   aroundMe: boolean;
   at: { lat: number; lon: number };
   radiusM?: number;
+  /** Only the map's own dots so far (no hours yet). */
+  quick?: boolean;
 }
 
 const MIN = 60_000;
@@ -402,20 +404,27 @@ export class Engine {
   }
 
   /** Finds places of one kind around a point (yours or the map's) and keeps them for the map. */
-  async findPlaces(catKey: string, at: { lat: number; lon: number }, aroundMe: boolean) {
+  async findPlaces(catKey: string, at: { lat: number; lon: number }, aroundMe: boolean, quick: Place[] = []) {
     const cat = CATEGORIES.find((c) => c.key === catKey);
     if (!cat) return;
-    this.found = { cat, busy: true, places: this.found?.cat.key === catKey ? this.found.places : [], aroundMe, at };
+    const run = (this.placeRun = (this.placeRun ?? 0) + 1);
+    // What the map already shows comes first; OpenStreetMap adds hours and the rest.
+    this.found = { cat, busy: true, places: quick, aroundMe, at, quick: quick.length > 0 };
     this.changed();
     try {
       const r = await this.placeSearch.near(cat, at, new Date(this.now()), this.settings.walkKmh);
-      if (this.found?.cat.key !== catKey) return;
+      if (this.placeRun !== run) return;
       this.found = { cat, places: r.places, aroundMe, at, radiusM: r.radiusM, error: r.places.length ? undefined : "Ничего не нашёл поблизости." };
-    } catch (e) {
-      this.found = { cat, places: [], aroundMe, at, error: "Не получилось спросить OpenStreetMap. Проверьте интернет и попробуйте ещё раз." };
+    } catch {
+      if (this.placeRun !== run) return;
+      this.found = quick.length
+        ? { cat, places: quick, aroundMe, at, quick: true, error: "Часы работы не загрузились: OpenStreetMap сейчас не отвечает." }
+        : { cat, places: [], aroundMe, at, error: "Не получилось спросить OpenStreetMap. Проверьте интернет и попробуйте ещё раз." };
     }
     this.changed();
   }
+
+  private placeRun?: number;
 
   clearPlaces() {
     this.found = undefined;
