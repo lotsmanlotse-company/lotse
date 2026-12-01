@@ -18,6 +18,30 @@ React Native 0.88, MapLibre Native. Code in `mobile/`.
   - Your position shows with its accuracy circle and the direction you face.
   - Tap a point to get «Маршрут сюда» or «Сохранить».
 
+- **Map in Lotse colours** (`cloud/app/style.ts`, built from OpenStreetMap data; OpenFreeMap rebuilds
+  it about weekly):
+  - parks and woods green, water blue, shopping and industrial areas tinted;
+  - railways visible from the region zoom;
+  - places as coloured dots: food, shops, culture, parks, health.
+- **«Куда сходить»** (`mobile/src/places.ts`): кофе, суши, поесть, пекарни, бары, продукты, шопинг,
+  кино, музеи и театры, парки, аптеки — around you, or around the map's centre when you look
+  elsewhere.
+  - Data comes from OpenStreetMap through the free Overpass API.
+  - Opening hours are read properly (`src/hours.ts`): «открыто до 22:00», «откроется завтра в 09:00».
+  - Recommendation order: open and near first, closed last. Open data has no ratings, and Lotse
+    never pretends it does.
+  - Tapping a dot (or any café on the base map) opens a card: hours, distance, address, website,
+    phone, «Маршрут сюда», «Сохранить».
+- **Reliability analyzer** (`core/src/rank.ts`). For every option it estimates the chance to make each
+  change, from:
+  - the margin against how late that kind of vehicle runs (S-Bahn and regional trains have a longer
+    tail than trams);
+  - live delays, cancellations, replacement buses and missing live data.
+  The ranking uses arrival + the average cost of missed changes (chance × wait for the next one) +
+  3 min per change + long waits. Cards show «🛡 Надёжно / ⚠️ Есть риск / ❗ Рискованно» with the
+  reason. When the best option waits long, a second «arrive by» query finds the one that leaves later
+  and arrives as early. Stage 2 replaces the spreads with Lotse's own delay statistics.
+
 ## Privacy
 
 Everything stays on the phone (Android `SharedPreferences`): settings, places, the current trip and
@@ -62,6 +86,8 @@ Deep links:
 - `lotse://test-voice` plays a test announcement.
 - `lotse://go?to=Messe[&from=Hbf][&start=1]` searches a route; with `start=1` it also starts
   leading the trip.
+- `lotse://places?cat=coffee[&pick=1]` runs a place search; with `pick=1` it also opens the first
+  card.
 
 The APK is signed with the React Native template's debug key: it installs over itself. A personal
 release key is a later step.

@@ -6,7 +6,7 @@ import { resolvePlace } from "./places.js";
 import { clock, delayMinutes, parseUserTime } from "./time.js";
 import { lineName, mapItinerary, type MotisItinerary, type MotisLeg, type Transitous } from "./transitous.js";
 import { describeFilter, modesFor, type Category } from "./modes.js";
-import { laterStart, longestWait, rankItineraries } from "./rank.js";
+import { laterStart, longestWait, rankItineraries, reliability } from "./rank.js";
 
 export interface PlanArgs {
   from: string;
@@ -59,7 +59,13 @@ export async function planTrip(tr: Transitous, cfg: Config, a: PlanArgs, now: Da
       /* keep the first answer */
     }
   }
-  const options = its.map((it) => mapItinerary(it, now));
+  const options = its.map((it) => ({ ...mapItinerary(it, now), reliability: reliability(it) }));
+  // The fastest on paper lost to a surer one: say so, so the order is not a mystery.
+  const fastest = its.reduce<MotisItinerary | undefined>((a, b) => (!a || new Date(b.endTime) < new Date(a.endTime) ? b : a), undefined);
+  const saferNote =
+    its[0] && fastest && fastest !== its[0] && reliability(fastest).level !== "high"
+      ? `Самый быстрый на бумаге вариант (${clock(fastest.endTime)}) рискованный: ${reliability(fastest).reasons[0] ?? "ненадёжные пересадки"}. Первым — надёжнее.`
+      : undefined;
   const walkOnly = (res.direct ?? []).find((d) => d.legs.every((l) => l.mode === "WALK"));
   return {
     from: { understood_as: from.label, alternatives: from.alternatives, lat: from.lat, lon: from.lon },
@@ -76,6 +82,7 @@ export async function planTrip(tr: Transitous, cfg: Config, a: PlanArgs, now: Da
         : "Маршрутов не найдено. Попробуйте другое время или уточните места.",
     /** The first option leaves later than the router first offered and arrives just as early. */
     later_start: refined || undefined,
+    safer_note: saferNote,
     raw_itineraries: a.raw ? its.map(slimItinerary) : undefined,
   };
 }

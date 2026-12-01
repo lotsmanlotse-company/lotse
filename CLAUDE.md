@@ -38,6 +38,15 @@ Claude writes all code. Talk to the owner in Russian, plain words, short answers
   speaks. It has a precise map and keeps watching with the screen off. The Telegram bot stays as a
   basic companion (no new features unless asked). The phone keeps its data locally; nothing goes to
   a server.
+- **Places and map colours** (owner, 1.12.2026): Lotse's own map style (`cloud/app/style.ts`,
+  OpenStreetMap via OpenFreeMap) with parks, water and places to go. «Куда сходить» uses
+  OpenStreetMap through the Overpass API (`mobile/src/places.ts`); opening hours are parsed, never
+  guessed. Open data has no ratings: recommend by open now and distance and say so; paid
+  sources (Google) are out (0 €).
+- **Fast and reliable, not just fast** (owner, 1.12.2026): routes are ranked by the time you can
+  count on (`core/src/rank.ts`): arrival + the cost of missed changes + changes + long waits. Every
+  option shows its reliability and why. Stage 2 feeds the analyzer with Lotse's own delay
+  statistics.
 - **No invented data.** Times, lines, platforms come only from API answers, with source and time.
 - **Secrets never in the repo or chat.** Keys live in Claude Desktop extension settings (core)
   and GitHub Secrets → Worker secrets (cloud). The owner enters them; Claude never sees them.

@@ -13,7 +13,7 @@ import { Settings } from "./src/ui/Settings";
 
 type Tab = "trip" | "map" | "settings";
 
-/** lotse://map[?follow=1] · lotse://settings · lotse://test-voice · lotse://go?to=Messe[&from=Hbf][&start=1 | &map=1] */
+/** lotse://map[?follow=1] · lotse://places?cat=coffee[&pick=1] · lotse://settings · lotse://test-voice · lotse://go?to=Messe[&from=Hbf][&start=1 | &map=1] */
 async function openLink(url: string | null | undefined, setTab: (t: Tab) => void) {
   if (!url) return;
   const m = /^lotse:\/\/([a-z-]+)\/?(?:\?(.*))?$/i.exec(url);
@@ -27,6 +27,10 @@ async function openLink(url: string | null | undefined, setTab: (t: Tab) => void
     setTab("settings");
     const ok = await engine.testVoice();
     console.log(`[lotse] test-voice spoke=${ok}`, JSON.stringify(await engine.native.voiceInfo().catch(() => null)));
+  } else if (m[1] === "places") {
+    engine.pickFirst = get("pick") === "1";
+    engine.setPendingCategory(get("cat") ?? "coffee");
+    setTab("map");
   } else if (m[1] === "map") {
     setTab("map");
     if (get("follow") === "1") engine.setFollowOnOpen(true);

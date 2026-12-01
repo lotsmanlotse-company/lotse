@@ -8,6 +8,7 @@ import { HttpError } from "../../../core/src/http";
 import { clock } from "../../../core/src/time";
 import type { MappedLeg, MappedOption } from "../../../desktop/src/lotse";
 import { parseQuery, type SavedPlace } from "../../../desktop/src/query";
+import { CATEGORIES } from "../places";
 import { askLocation, askNotifications, engine, useClock, useEngine } from "../app";
 import { TABULAR, useTheme } from "../theme";
 import { Button, Chip, LineBadge, s as bs, Section, Time } from "./bits";
@@ -158,6 +159,21 @@ export function Home({ goMap }: { goMap: () => void }) {
         </View>
       )}
 
+      <Section title="Куда сходить рядом">
+        <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+          {CATEGORIES.slice(0, 8).map((c) => (
+            <Chip
+              key={c.key}
+              title={`${c.emoji} ${c.label}`}
+              onPress={() => {
+                engine.setPendingCategory(c.key);
+                goMap();
+              }}
+            />
+          ))}
+        </View>
+      </Section>
+
       {search?.busy && (
         <View style={[bs.row, { marginTop: 24 }]}>
           <ActivityIndicator color={t.ink} />
@@ -204,9 +220,8 @@ function Results({ goMap }: { goMap: () => void }) {
         {plan.transport_filter ? ` · ${plan.transport_filter}` : ""}
         {plan.walk_only_min ? ` · пешком ${plan.walk_only_min} мин` : ""}
       </Text>
-      {(plan as { later_start?: boolean }).later_start && (
-        <Text style={{ color: t.ink, fontSize: 15, marginBottom: 10, lineHeight: 21 }}>⏳ Раньше выходить нет смысла: приедете не раньше, только подождёте дольше.</Text>
-      )}
+      {plan.later_start && <Text style={{ color: t.ink, fontSize: 15, marginBottom: 10, lineHeight: 21 }}>⏳ Раньше выходить нет смысла: приедете не раньше, только подождёте дольше.</Text>}
+      {!!plan.safer_note && <Text style={{ color: t.ink, fontSize: 15, marginBottom: 10, lineHeight: 21 }}>🛡 {plan.safer_note}</Text>}
       <BestCard o={plan.options[0]} leave={plan.raw_itineraries[0] ? leaveTime(plan.raw_itineraries[0]) : undefined} now={now} onGo={() => void startOption(0)} onMap={() => show(0)} />
       {plan.options.slice(1).map((o, k) => (
         <SmallCard key={k} o={o} leave={plan.raw_itineraries[k + 1] ? leaveTime(plan.raw_itineraries[k + 1]) : undefined} now={now} onGo={() => void startOption(k + 1)} onMap={() => show(k + 1)} />
@@ -215,6 +230,22 @@ function Results({ goMap }: { goMap: () => void }) {
         {plan.source} · {plan.fetched_at}
       </Text>
     </View>
+  );
+}
+
+/** «🛡 Надёжно» or what could go wrong, from Lotse's reliability estimate. */
+function Sure({ r }: { r?: MappedOption["reliability"] }) {
+  const t = useTheme();
+  if (!r) return null;
+  const color = r.level === "high" ? t.ok : r.level === "medium" ? t.warn : t.red;
+  const head = r.level === "high" ? "🛡 Надёжно" : r.level === "medium" ? "⚠️ Есть риск" : "❗ Рискованно";
+  const pct = Math.round(r.p_all * 100);
+  return (
+    <Text style={{ color, fontSize: 15, marginTop: 6, fontWeight: "700" }}>
+      {head}
+      {r.level !== "high" && r.reasons[0] ? <Text style={{ fontWeight: "500" }}>{`: ${r.reasons[0]}`}</Text> : null}
+      {r.level === "high" && pct < 100 ? <Text style={{ fontWeight: "500", color: t.grey }}>{` · пересадки сработают с шансом ~${pct}%`}</Text> : null}
+    </Text>
   );
 }
 
@@ -276,6 +307,7 @@ function BestCard({ o, leave, now, onGo, onMap }: { o: MappedOption; leave?: str
           🏁 Приедете в {o.arrive} · {o.duration_min} мин
         </Text>
         {o.realtime_coverage === "schedule_only" && <Text style={{ color: t.none, fontSize: 14, marginTop: 4 }}>Данных в реальном времени нет — по расписанию</Text>}
+        <Sure r={o.reliability} />
         {legs.length > 1 && (
           <View style={[bs.row, { flexWrap: "wrap", marginTop: 8 }]}>
             {legs.map((l, i) => (
@@ -318,6 +350,7 @@ function SmallCard({ o, leave, now, onGo, onMap }: { o: MappedOption; leave?: st
         <Text style={{ color: t.grey, fontSize: 14, flex: 1 }}>
           {leave ? leaveText(leave, now) : ""}
           {longestWaitOf(o).wait >= 15 ? ` · ждать ${longestWaitOf(o).wait} мин` : ""}
+          {o.reliability && o.reliability.level !== "high" ? (o.reliability.level === "low" ? " · ❗ рискованно" : " · ⚠️ есть риск") : ""}
         </Text>
         <Button title="Еду" small onPress={onGo} />
       </View>

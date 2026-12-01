@@ -37,6 +37,13 @@ link "lotse://map?follow=1"
 shot 3c-map-follow 12
 link "lotse://settings"
 shot 3d-settings-after-map 6
+# Places: coffee around Markt with the first card open, then sushi, then the coloured map close up.
+link "lotse://places?cat=coffee&pick=1"
+shot 3e-places-coffee 25
+link "lotse://places?cat=sushi"
+shot 3f-places-sushi 20
+link "lotse://places?cat=park"
+shot 3g-places-park 20
 adb shell dumpsys window windows > "$OUT/window-after-map.txt"
 link "lotse://go?from=Leipzig%20Hbf&to=Connewitz%20Kreuz&start=1"
 shot 4-trip 20
@@ -56,6 +63,8 @@ adb shell cmd statusbar expand-notifications; shot 7-notifications 4; adb shell 
 adb shell cmd uimode night yes
 link "lotse://go?from=Leipzig%20Hbf&to=Messe"
 shot 8-dark-trip 15
+link "lotse://places?cat=culture"
+shot 8b-dark-map-places 25
 adb shell cmd uimode night no
 adb logcat -d -v time ReactNativeJS:V AndroidRuntime:E Lotse:V LotseNative:V ExpoModulesCore:W "*:S" > "$OUT/logcat.txt"
 adb logcat -d -v time | grep -i -E "lotse|fatal|exception" | tail -400 > "$OUT/logcat-grep.txt"

@@ -207,3 +207,30 @@ test("rank: earliest arrival first, not earliest departure; far-off options drop
   assert.equal(laterStart(viaS4, [viaS4, walkLater]), walkLater);
   assert.equal(laterStart(viaS4, [re10]), undefined, "arrives later: not an option");
 });
+
+import { missChance, reliability } from "../src/rank.js";
+
+test("reliability: margin against how late each kind of vehicle runs", () => {
+  assert.ok(missChance(2, "SUBURBAN", true) > missChance(2, "TRAM", true), "S-Bahn tails are longer than trams'");
+  assert.ok(missChance(10, "TRAM", true) < 0.01);
+  assert.ok(missChance(2, "SUBURBAN", false) > missChance(2, "SUBURBAN", true), "no live data: less sure");
+  assert.equal(missChance(-1, "TRAM", true), 0.95);
+
+  const it = JSON.parse(readFileSync(new URL("./fixtures/plan-two-changes.json", import.meta.url), "utf8")).itineraries[0];
+  const r = reliability(it);
+  assert.equal(r.level, "high", JSON.stringify(r));
+  assert.ok(r.p_all > 0.9);
+
+  // The same trip, but the bus arrives 1 minute before the tram leaves (5 min walk in between → late).
+  const tight = structuredClone(it);
+  const bus = tight.legs.find((l: any) => l.mode === "BUS");
+  bus.endTime = new Date(new Date(bus.endTime).getTime() + 10 * 60_000).toISOString();
+  const rt = reliability(tight);
+  assert.equal(rt.level, "low");
+  assert.match(rt.reasons[0], /^пересадка 0 мин в Schönauer\/Ratzelstr\. — автобус может опоздать$/);
+
+  const sev = structuredClone(it);
+  sev.legs.find((l: any) => l.mode === "TRAM").displayName = "S4";
+  sev.legs.find((l: any) => l.mode === "TRAM").mode = "BUS";
+  assert.ok(reliability(sev).reasons.includes("S4: автобус вместо поезда"));
+});

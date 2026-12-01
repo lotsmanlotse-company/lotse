@@ -17,6 +17,19 @@ import type { PhoneData, Plan } from "./data.js";
 import type { NativeFix, NativeLike } from "./native.js";
 import { classify, noteFor, partsFor, PATTERNS, PAUSES_MUSIC, speakable, speechFor, type Kind } from "./speech.js";
 import { tripNow } from "./status.js";
+import { CATEGORIES, PlaceSearch, type Category, type Place } from "./places.js";
+
+/** «Куда сходить»: the last place search, shown on the map. */
+export interface FoundState {
+  cat: Category;
+  busy?: boolean;
+  error?: string;
+  places: Place[];
+  /** Around you, or around the point the map shows. */
+  aroundMe: boolean;
+  at: { lat: number; lon: number };
+  radiusM?: number;
+}
 
 const MIN = 60_000;
 /** How often live times are fetched while a trip is watched (Transitous is free: be gentle). */
@@ -94,6 +107,12 @@ export class Engine {
   search?: Search;
   /** A route shown on the map before you choose it. */
   preview?: MotisItinerary;
+  found?: FoundState;
+  /** A place search the map should start when it opens (from the trip screen chips). */
+  pendingCategory?: string;
+  /** Open the first result's card when the search is done (links, CI). */
+  pickFirst = false;
+  readonly placeSearch: PlaceSearch;
   version = 0;
   private busy = false;
   private busySince = 0;
@@ -101,7 +120,8 @@ export class Engine {
   private subs = new Set<() => void>();
   private attached = false;
 
-  constructor(private d: EngineDeps) {
+  constructor(private d: EngineDeps & { placeSearch?: PlaceSearch; userAgent?: string }) {
+    this.placeSearch = d.placeSearch ?? new PlaceSearch(d.userAgent ?? "Lotse");
     this.settings = this.read<Settings>(KEYS.settings) ? { ...DEFAULT_SETTINGS, ...this.read<Settings>(KEYS.settings) } : { ...DEFAULT_SETTINGS };
     this.trip = this.read<Trip>(KEYS.trip) ?? null;
   }
@@ -379,6 +399,32 @@ export class Engine {
   async testVoice(): Promise<boolean> {
     if (this.settings.vibrate) this.d.native.vibrate(PATTERNS.alight);
     return this.say("Через 3 мин выходить: Connewitzer Kreuz. Следующая остановка — ваша. Дальше трамвай 11 в 19:38.", this.settings.music === "pause");
+  }
+
+  /** Finds places of one kind around a point (yours or the map's) and keeps them for the map. */
+  async findPlaces(catKey: string, at: { lat: number; lon: number }, aroundMe: boolean) {
+    const cat = CATEGORIES.find((c) => c.key === catKey);
+    if (!cat) return;
+    this.found = { cat, busy: true, places: this.found?.cat.key === catKey ? this.found.places : [], aroundMe, at };
+    this.changed();
+    try {
+      const r = await this.placeSearch.near(cat, at, new Date(this.now()), this.settings.walkKmh);
+      if (this.found?.cat.key !== catKey) return;
+      this.found = { cat, places: r.places, aroundMe, at, radiusM: r.radiusM, error: r.places.length ? undefined : "Ничего не нашёл поблизости." };
+    } catch (e) {
+      this.found = { cat, places: [], aroundMe, at, error: "Не получилось спросить OpenStreetMap. Проверьте интернет и попробуйте ещё раз." };
+    }
+    this.changed();
+  }
+
+  clearPlaces() {
+    this.found = undefined;
+    this.changed();
+  }
+
+  setPendingCategory(key: string | undefined) {
+    this.pendingCategory = key;
+    this.changed();
   }
 
   setSearch(s: Search | undefined) {

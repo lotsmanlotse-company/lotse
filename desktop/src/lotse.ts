@@ -53,6 +53,8 @@ export interface MappedOption {
   tightest_transfer_min?: number;
   transfers?: { at: string; slack_min: number }[];
   legs: MappedLeg[];
+  /** Lotse's estimate how surely this works out (Core ≥ 0.5 / phone app). */
+  reliability?: { level: "high" | "medium" | "low"; p_all: number; risk_min: number; reasons: string[] };
 }
 
 export interface PlanPlace {
@@ -70,6 +72,10 @@ export interface PlanResult {
   walk_only_min?: number;
   options: MappedOption[];
   note?: string;
+  /** The first option leaves later than the router first offered and arrives just as early. */
+  later_start?: boolean;
+  /** The fastest on paper is risky, so a surer one comes first — and why. */
+  safer_note?: string;
   raw_itineraries?: MotisItinerary[];
   source: string;
   fetched_at: string;
