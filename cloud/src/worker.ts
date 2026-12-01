@@ -1,12 +1,15 @@
 // Lotse Cloud entry point.
 //  - POST /telegram: Telegram webhook (checked with a secret header), handed to the bot's Durable Object.
+//  - GET /app, POST /app/api: the map inside Telegram (Mini App), checked with Telegram's signature.
 //  - POST /owntracks/<token>: live points from the OwnTracks app (owner's token), used only during a watched trip.
 //  - The Durable Object keeps state in SQLite storage and wakes itself with alarms while a trip is watched.
 
 import { DurableObject } from "cloudflare:workers";
 import { loadConfig } from "../../core/src/config.js";
 import { Transitous } from "../../core/src/transitous.js";
-import { handleOwnTracks, handleUpdate, tick, type Deps, type Store } from "./bot.js";
+import { handleOwnTracks, handleUpdate, routeFromMap, tick, type Deps, type Store } from "./bot.js";
+import { checkInitData, handleApp, type AppRequest } from "./miniapp.js";
+import { APP_HTML } from "./app.gen.js";
 import type { Obs, ObsStore } from "./obs.js";
 import { Telegram, type TgUpdate } from "./telegram.js";
 
@@ -91,6 +94,16 @@ export class LotseBot extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     const origin = request.headers.get("X-Lotse-Origin") ?? undefined;
+    if (new URL(request.url).pathname === "/app") {
+      const user = Number(request.headers.get("X-Lotse-User"));
+      const body = (await request.json().catch(() => ({}))) as AppRequest;
+      try {
+        const [status, json] = await handleApp(user, body, this.deps(origin), { routeAndSend: routeFromMap });
+        return Response.json(json, { status });
+      } catch (e) {
+        return Response.json({ error: `Не получилось: ${(e as Error).message}` }, { status: 502 });
+      }
+    }
     if (new URL(request.url).pathname === "/owntracks") {
       const status = await handleOwnTracks(request.headers.get("X-Lotse-Token") ?? "", await request.text(), this.deps(origin));
       return new Response(status === 200 ? "[]" : "unauthorized", { status, headers: { "content-type": "application/json" } });
@@ -118,6 +131,23 @@ export default {
       // Answer Telegram at once; the bot keeps working in the background.
       ctx.waitUntil(stub.fetch("https://lotse.internal/update", { method: "POST", body, headers: { "X-Lotse-Origin": url.origin } }).then((r) => r.text()));
       return new Response("ok");
+    }
+    // The map inside Telegram: the page, and its API signed with Telegram's initData.
+    if (request.method === "GET" && url.pathname === "/app") {
+      return new Response(APP_HTML, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-cache",
+          "content-security-policy":
+            "default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: blob: https://tiles.openfreemap.org; connect-src 'self' https://tiles.openfreemap.org; worker-src blob:; child-src blob:; font-src 'self' data:",
+        },
+      });
+    }
+    if (request.method === "POST" && url.pathname === "/app/api") {
+      const user = await checkInitData(request.headers.get("X-Init-Data") ?? "", env.TELEGRAM_BOT_TOKEN, Date.now());
+      if (!user) return Response.json({ error: "Откройте карту из Telegram — кнопкой «🗺 Карта» в боте." }, { status: 401 });
+      const stub = env.BOT.get(env.BOT.idFromName("owner"));
+      return stub.fetch("https://lotse.internal/app", { method: "POST", body: await request.text(), headers: { "X-Lotse-User": String(user), "X-Lotse-Origin": url.origin } });
     }
     // OwnTracks (HTTP mode): the token is the last part of the address, or the Basic-auth password.
     if (request.method === "POST" && (url.pathname === "/owntracks" || url.pathname.startsWith("/owntracks/"))) {

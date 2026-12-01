@@ -6,14 +6,17 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "build:app": "node scripts/build-app.mjs",
+    "pretest": "node scripts/build-app.mjs",
     "test": "tsx --test test/*.test.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node scripts/build-app.mjs && tsc --noEmit && tsc --noEmit -p app/tsconfig.json",
     "build": "wrangler deploy --dry-run --outdir dist",
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261129.1",
     "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "wrangler": "^4.169.1"

@@ -123,6 +123,7 @@ jobs:
           done
           curl -s "$api/setMyCommands" -H "Content-Type: application/json" -d '{"commands":[
             {"command":"help","description":"Что я умею"},
+            {"command":"map","description":"Карта: цель касанием, поездка, транспорт"},
             {"command":"places","description":"Мои места (дом, работа…)"},
             {"command":"daily","description":"Утренний дозор: /daily пн-пт 7:40 дом → работа"},
             {"command":"watching","description":"За чем я слежу"},
@@ -133,6 +134,9 @@ jobs:
             {"command":"track","description":"Собирать опоздания остановки"},
             {"command":"stats","description":"Статистика опозданий"},
             {"command":"export","description":"Выгрузить данные (CSV)"}]}' > /dev/null
+          # The «🗺 Карта» button next to the message field opens the map (Mini App at /app).
+          python3 -c 'import json,os; print(json.dumps({"menu_button":{"type":"web_app","text":"🗺 Карта","web_app":{"url":os.environ["URL"]+"/app"}}}))' > /tmp/menu.json
+          curl -s "$api/setChatMenuButton" -H "Content-Type: application/json" -d @/tmp/menu.json | python3 -c 'import sys,json; print("menu button:", json.load(sys.stdin).get("ok"))'
           curl -s "$api/getWebhookInfo" | python3 -c 'import sys,json; r=json.load(sys.stdin)["result"]; print("webhook:", r.get("url"), "| pending:", r.get("pending_update_count"), "| last error:", r.get("last_error_message","none"))'
           # A new workers.dev name needs a few minutes for its TLS certificate; Telegram retries meanwhile.
           for i in $(seq 1 10); do

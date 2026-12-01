@@ -2,6 +2,7 @@ name = "lotse"
 main = "src/worker.ts"
 compatibility_date = "2026-11-01"
 workers_dev = true
+
 account_id = "3d2eb36f1aacfe408c0d4e2229f1758a"
 
 # Secrets (set by the GitHub Actions deploy, never stored in the repo):
@@ -21,3 +22,7 @@ new_sqlite_classes = ["LotseBot"]
 
 [observability]
 enabled = true
+
+# The Telegram map page (app/) is bundled into src/app.gen.ts before every deploy and dev run.
+[build]
+command = "node scripts/build-app.mjs"

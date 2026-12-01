@@ -194,6 +194,11 @@ export function nearOptions(its: MotisItinerary[]): MotisItinerary[] {
   return its.filter((it) => new Date(it.startTime).getTime() - first <= 90 * 60_000);
 }
 
+/** For the map: the same route message as a typed «откуда → куда». */
+export function routeFromMap(chatId: number, d: Deps, from: { value: string; label: string }, to: { value: string; label: string }): Promise<void> {
+  return routeAndSend(chatId, d, from, to, {});
+}
+
 async function routeAndSend(
   chatId: number,
   d: Deps,
@@ -513,6 +518,16 @@ async function onIntent(intent: Intent, chatId: number, d: Deps): Promise<void> 
       await d.tg.send(chatId, gone ? `Больше не собираю на «${esc(short(gone.label))}».` : "Нет остановки с таким номером: <code>/track</code>");
       return;
     }
+    case "map":
+      if (!d.origin) {
+        await d.tg.send(chatId, "Карта открывается кнопкой «🗺 Карта» слева от поля ввода.");
+        return;
+      }
+      await d.tg.send(chatId, "🗺 <b>Карта Lotse</b>\nКоснитесь точки — построю туда маршрут или сохраню её как ваше место. Во время поездки там видно линии, сам транспорт и вас.", [
+        [{ text: "🗺 Открыть карту", web_app: { url: `${d.origin}/app` } }],
+      ]);
+      return;
+
     case "owntracks":
       await ownTracksSetup(d, chatId, intent.action);
       return;
@@ -720,7 +735,7 @@ async function onCallback(cbId: string, data: string, chatId: number, d: Deps, m
     const begin = new Date(w.start).getTime() - 45 * 60_000;
     const whenText = begin > d.now() ? `Начну проверять ${clockLabel(begin, d.now())}, за 45 мин до выхода.` : "Проверяю каждую минуту.";
     await d.tg.send(chatId, `👁 <b>Слежу</b> · ${describeWatch(w)}\n${whenText} Напишу, когда пора выходить и если что-то изменится.`, [
-      [{ text: "✖️ Не следить", callback_data: `unw:${w.id}` }],
+      [{ text: "✖️ Не следить", callback_data: `unw:${w.id}` }, ...(d.origin ? [{ text: "🗺 На карте", web_app: { url: `${d.origin}/app` } }] : [])],
     ]);
     return;
   }

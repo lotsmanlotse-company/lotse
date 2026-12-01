@@ -31,7 +31,7 @@ export interface TgUpdate {
   callback_query?: TgCallback;
 }
 
-export type Button = { text: string; callback_data: string };
+export type Button = { text: string; callback_data: string } | { text: string; web_app: { url: string } } | { text: string; url: string };
 export type Keyboard = Button[][];
 
 export class Telegram {

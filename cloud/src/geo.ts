@@ -126,6 +126,19 @@ export function project(t: Track, p: LL, hint?: number): { along: number; off: n
   return near.reduce((a, b) => (Math.abs(b.along - hint) < Math.abs(a.along - hint) ? b : a));
 }
 
+/** The point `along` metres from the start of the line. */
+export function pointAt(t: Track, along: number): LL {
+  if (!t.pts.length) return { lat: 0, lon: 0 };
+  if (along <= 0) return t.pts[0];
+  for (let k = 1; k < t.pts.length; k++) {
+    if (along <= t.cum[k]) {
+      const f = (along - t.cum[k - 1]) / Math.max(1e-9, t.cum[k] - t.cum[k - 1]);
+      return { lat: t.pts[k - 1].lat + f * (t.pts[k].lat - t.pts[k - 1].lat), lon: t.pts[k - 1].lon + f * (t.pts[k].lon - t.pts[k - 1].lon) };
+    }
+  }
+  return t.pts[t.pts.length - 1];
+}
+
 /** Straight-line distance, metres. */
 export function dist(a: LL, b: LL): number {
   const dLat = rad(b.lat - a.lat);

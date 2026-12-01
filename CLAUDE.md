@@ -30,6 +30,9 @@ Claude writes all code. Talk to the owner in Russian, plain words, short answers
   and OwnTracks (`POST /owntracks/<owner token>`, `/owntracks` in the bot); points are matched to
   the vehicle's line (`cloud/src/geo.ts`) and to where the vehicle is by live times. OwnTracks points
   outside a watched trip are dropped unread.
+- **Map** (1.12.2026): Telegram Mini App at `/app` (code in `cloud/app/`, shared map component
+  `cloud/app/map.ts`, server `cloud/src/miniapp.ts`), OpenFreeMap tiles + MapLibre 5.24.1 UMD.
+  Tap → «Маршрут сюда» sends the normal route message; «Сохранить» adds a place. Owner-only (initData).
 - **No invented data.** Times, lines, platforms come only from API answers, with source and time.
 - **Secrets never in the repo or chat.** Keys live in Claude Desktop extension settings (core)
   and GitHub Secrets → Worker secrets (cloud). The owner enters them; Claude never sees them.

@@ -6,7 +6,7 @@ import { lineName } from "../../core/src/transitous.js";
 import { clock } from "../../core/src/time.js";
 import { esc } from "./telegram.js";
 import { distanceM } from "../../core/src/places.js";
-import { decodePolyline, length, makeTrack, maxKmh, project, thin, vehicleAlong, type Shape, type Track } from "./geo.js";
+import { decodePolyline, length, makeTrack, maxKmh, pointAt, project, thin, vehicleAlong, type Shape, type Track } from "./geo.js";
 import { icon, short } from "./format.js";
 
 export interface WatchLeg {
@@ -489,6 +489,46 @@ function legGeo(l: WatchLeg): LegGeo | undefined {
   const toAlong = l.toLat !== undefined && l.toLon !== undefined ? project(track, { lat: l.toLat, lon: l.toLon }, length(track)).along : length(track);
   const stops = [{ along: fromAlong, at: new Date(l.dep).getTime() }, ...between, { along: toAlong, at: new Date(l.arr).getTime() }];
   return { track, fromAlong, toAlong, between, stops };
+}
+
+/** What the map draws for one leg: its line between the two stops, the stops, and where the vehicle is now. */
+export interface MapLeg {
+  mode: string;
+  line: string;
+  headsign?: string;
+  fromName: string;
+  toName: string;
+  dep: string;
+  arr: string;
+  delayMin: number;
+  cancelled: boolean;
+  shape: Shape;
+  stops: { name: string; lat: number; lon: number; time?: string }[];
+  vehicle?: { lat: number; lon: number };
+}
+
+export function mapLegs(w: Watch, now: number): MapLeg[] {
+  return w.legs.map((l) => {
+    const g = legGeo(l);
+    let shape: Shape = l.shape ?? [];
+    let vehicle: { lat: number; lon: number } | undefined;
+    if (g) {
+      const keep = g.track.pts.map((p, k) => ({ p, a: g.track.cum[k] })).filter((x) => x.a > g.fromAlong && x.a < g.toAlong);
+      shape = [pointAt(g.track, g.fromAlong), ...keep.map((x) => x.p), pointAt(g.track, g.toAlong)].map((p) => [p.lat, p.lon]);
+      const dep = new Date(l.dep).getTime();
+      const arr = new Date(l.arr).getTime();
+      if (!l.cancelled && now >= dep - 5 * MIN && now <= arr) {
+        const v = vehicleAlong(g.stops, now);
+        if (v !== undefined) vehicle = pointAt(g.track, v);
+      }
+    }
+    const stops = [
+      l.fromLat !== undefined ? { name: shortName(l.fromName), lat: l.fromLat, lon: l.fromLon!, time: l.dep } : undefined,
+      ...(l.between ?? []).filter((b) => b.lat !== undefined).map((b) => ({ name: shortName(b.name), lat: b.lat!, lon: b.lon!, time: b.time })),
+      l.toLat !== undefined ? { name: shortName(l.toName), lat: l.toLat, lon: l.toLon!, time: l.arr } : undefined,
+    ].filter((x): x is NonNullable<typeof x> => !!x);
+    return { mode: l.mode, line: l.line, headsign: l.headsign && shortName(l.headsign), fromName: shortName(l.fromName), toName: shortName(l.toName), dep: l.dep, arr: l.arr, delayMin: mins(l.schedDep, l.dep), cancelled: l.cancelled, shape, stops, vehicle };
+  });
 }
 
 function fmtDist(m: number): string {

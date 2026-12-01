@@ -26,6 +26,7 @@ export type Intent =
   | { kind: "setPlace"; key: string; query: string }
   | { kind: "delPlace"; key: string }
   | { kind: "places" }
+  | { kind: "map" }
   | { kind: "addPatrol"; text: string }
   | { kind: "delPatrol"; index: number }
   | { kind: "patrols" }
@@ -111,6 +112,7 @@ export function parseIntent(raw: string): Intent {
   if (/^\/?(watching|слежу|слежка)$/i.test(text)) return { kind: "watching" };
   if (/^\/?(stop|стоп|хватит)$/i.test(text)) return { kind: "stop" };
   if (/^\/?(places|места|мои места)$/i.test(text)) return { kind: "places" };
+  if (/^\/?(map|карта|на карте)$/i.test(text)) return { kind: "map" };
   if (/^\/?(stats|статистика)$/i.test(text)) return { kind: "stats" };
   const ot = /^\/?owntracks(?:\s+(new|новый|off|выкл|выключить))?$/i.exec(text);
   if (ot) return { kind: "owntracks", action: !ot[1] ? "show" : /^(new|новый)$/i.test(ot[1]) ? "new" : "off" };
@@ -187,6 +189,7 @@ export const HELP = [
   "<b>Слежение:</b> кнопка «👁 Следить» под маршрутом. Напомню, когда пора выходить из дома и за 3 мин до вашей остановки (<code>/exit 5</code> — за 5 мин). <code>/watching</code>, <code>/stop</code>",
   "  📍 Включите трансляцию геопозиции (скрепка → Геопозиция → Транслировать) — подскажу выходить по тому, где вы на самом деле, и замечу, если вы не сели или проехали. Координаты стираю после поездки",
   "<b>Утренний дозор:</b> <code>/daily пн-пт 7:40 дом → работа</code> или <code>/daily будни к 9:00 дом → универ</code> — сам проверю дорогу и начну следить. <code>/daily</code> — список",
+  "<b>Карта:</b> кнопка «🗺 Карта» слева от поля ввода или <code>/map</code> — коснитесь точки, и я построю туда маршрут; там же поездка, транспорт и ваши места",
   "<b>Геопозиция без Telegram:</b> <code>/owntracks</code> — подключить приложение OwnTracks, оно само передаёт точки во время поездки",
   "<b>Данные:</b> <code>/track Augustusplatz</code> — собирать опоздания остановки, <code>/stats</code> — что накопилось, <code>/export</code> — файл CSV",
 ].join("\n");

@@ -120,6 +120,12 @@ export class Transitous {
     return `${this.cfg.transitousBase}${path}?${q.toString()}`;
   }
 
+  /** Closest addresses, places and stops to a point (MOTIS /api/v1/reverse-geocode). */
+  async reverseGeocode(lat: number, lon: number): Promise<MotisMatch[]> {
+    const url = this.url("/api/v1/reverse-geocode", { place: `${lat.toFixed(6)},${lon.toFixed(6)}` });
+    return requestJson<MotisMatch[]>(url, this.cfg.userAgent);
+  }
+
   async geocode(text: string, opts: { stopsOnly?: boolean; limit?: number } = {}): Promise<MotisMatch[]> {
     const key = `${text.toLowerCase()}|${opts.stopsOnly ? "s" : "a"}`;
     const cached = geocodeCache.get(key);

@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { loadConfig } from "../../core/src/config.js";
 import { setFetch } from "../../core/src/http.js";
 import { Transitous, type MotisItinerary, type MotisPlanResponse } from "../../core/src/transitous.js";
-import { handleOwnTracks, handleUpdate, tick, type Deps, type Store } from "../src/bot.js";
+import { checkInitData, handleApp } from "../src/miniapp.js";
+import { handleOwnTracks, handleUpdate, routeFromMap, tick, type Deps, type Store } from "../src/bot.js";
 import { parseIntent } from "../src/commands.js";
 import { formatRoute, when } from "../src/format.js";
 import { createWatch, evaluate, applyTrip, nextCheck, updatePosition, evaluateLocation, backOnPlan, forgetPosition, type Watch } from "../src/watch.js";
@@ -228,6 +229,8 @@ function harness(now: number) {
     urls.push(url);
     const u = new URL(url);
     if (u.pathname === "/api/v1/geocode") return new Response(coreFx("geocode-hbf.json"));
+    if (u.pathname === "/api/v1/reverse-geocode")
+      return new Response(JSON.stringify([{ type: "ADDRESS", name: "Brühl 1", id: "a", lat: 51.343, lon: 12.377 }, { type: "STOP", name: "Leipzig, Hauptbahnhof", id: "s", lat: 51.3446, lon: 12.3811 }]));
     if (u.pathname === "/api/v6/plan") return new Response(JSON.stringify(plan));
     if (u.pathname === "/api/v6/trip") {
       const id = u.searchParams.get("tripId")!;
@@ -788,4 +791,81 @@ test("bot: OwnTracks — personal link, points only during a watched trip, off",
   await handleUpdate(msg(42, "/owntracks off"), h.d);
   assert.match(h.sent.at(-1)!.html, /OwnTracks отключён/);
   assert.equal(await handleOwnTracks(token!, point(51.3, 12.3, h.d.now()), h.d), 401);
+});
+
+// ---------- the map inside Telegram ----------
+
+/** Signs initData the way Telegram does, to test the check. */
+async function signInitData(fields: Record<string, string>, botToken: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = async (k: ArrayBuffer | Uint8Array) => crypto.subtle.importKey("raw", k, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const secret = await crypto.subtle.sign("HMAC", await key(enc.encode("WebAppData")), enc.encode(botToken));
+  const dcs = Object.entries(fields).map(([k, v]) => `${k}=${v}`).sort().join("\n");
+  const hash = [...new Uint8Array(await crypto.subtle.sign("HMAC", await key(secret), enc.encode(dcs)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return new URLSearchParams({ ...fields, hash }).toString();
+}
+
+test("map: Telegram's signature is checked; old or forged data is refused", async () => {
+  const now = T("2026-12-01T10:00:00Z");
+  const fields = { auth_date: String(now / 1000 - 60), query_id: "AAH", user: JSON.stringify({ id: 42, first_name: "Owner" }) };
+  const good = await signInitData(fields, "123:ABC");
+  assert.equal(await checkInitData(good, "123:ABC", now), 42);
+  assert.equal(await checkInitData(good, "123:XYZ", now), undefined, "another bot's token");
+  assert.equal(await checkInitData(good.replace("first_name%22%3A%22Owner", "first_name%22%3A%22Eve"), "123:ABC", now), undefined, "changed data");
+  assert.equal(await checkInitData(good, "123:ABC", now + 2 * 86_400_000), undefined, "older than a day");
+  assert.equal(await checkInitData("", "123:ABC", now), undefined);
+});
+
+test("map: state with the trip, vehicle and places; tap → route in the chat; save and delete a place", async () => {
+  const h = harness(T("2026-11-30T19:00:00Z"));
+  await handleUpdate(msg(42, "/start"), h.d);
+  await handleUpdate(msg(42, "дом = 51.3017,12.3048"), h.d);
+  const hooks = { routeAndSend: routeFromMap };
+  assert.deepEqual((await handleApp(7, { op: "state" }, h.d, hooks))[0], 403, "only the owner");
+
+  // Watch a trip; at 21:25 Berlin bus 65 is on its way.
+  await handleUpdate(msg(42, "дом → Leipzig Hbf"), h.d);
+  await handleUpdate(cb(42, "w:id2:0"), h.d);
+  h.setNow(T("2026-11-30T20:25:00Z"));
+  const [st, state] = (await handleApp(42, { op: "state" }, h.d, hooks)) as [number, any];
+  assert.equal(st, 200);
+  assert.deepEqual(state.places.map((p: any) => p.key), ["дом"]);
+  assert.equal(state.trips.length, 1);
+  const legs = state.trips[0].legs;
+  assert.deepEqual(legs.map((l: any) => l.line), ["65", "1", "16"]);
+  assert.ok(legs[0].shape.length >= 2 && legs[0].stops.length >= 2);
+  assert.ok(legs[0].vehicle, "bus 65 is on the map");
+  assert.equal(legs[1].vehicle, undefined, "tram 1 has not left yet");
+
+  // Tap a point → its name and the nearest stop.
+  const [, near] = (await handleApp(42, { op: "near", lat: 51.343, lon: 12.377 }, h.d, hooks)) as [number, any];
+  assert.deepEqual(near, { name: "Brühl 1", stop: { name: "Leipzig, Hauptbahnhof", lat: 51.3446, lon: 12.3811 } });
+  // «Маршрут сюда» from home → the usual route message in the chat.
+  const before = h.sent.length;
+  const [ps] = await handleApp(42, { op: "plan", to: { lat: 51.343, lon: 12.377, label: "Brühl 1" }, from: { key: "дом" } }, h.d, hooks);
+  assert.equal(ps, 200);
+  assert.equal(h.sent.length, before + 1);
+  assert.match(h.sent.at(-1)!.html, /дом → Brühl 1/);
+  const plan = new URL(h.urls.filter((u) => u.includes("/api/v6/plan")).at(-1)!);
+  assert.equal(plan.searchParams.get("toPlace"), "51.343000,12.377000");
+  assert.equal(plan.searchParams.get("fromPlace"), "51.3017,12.3048");
+  assert.equal((await handleApp(42, { op: "plan", to: { lat: 51.343, lon: 12.377 } }, h.d, hooks))[0], 400, "no start point");
+
+  // Save the point as «спорт», then delete it.
+  assert.equal((await handleApp(42, { op: "save", key: " Спорт ", lat: 51.33, lon: 12.36, label: "Arena" }, h.d, hooks))[0], 200);
+  assert.match(h.sent.at(-1)!.html, /⭐ Сохранил «<b>спорт<\/b>» с карты/);
+  assert.deepEqual(((await handleApp(42, { op: "state" }, h.d, hooks))[1] as any).places.map((p: any) => p.key).sort(), ["дом", "спорт"]);
+  assert.equal((await handleApp(42, { op: "delete", key: "спорт" }, h.d, hooks))[0], 200);
+  assert.equal((await handleApp(42, { op: "delete", key: "спорт" }, h.d, hooks))[0], 404);
+});
+
+test("map: /map opens the map; the watch message has «🗺 На карте»", async () => {
+  const h = harness(T("2026-11-30T19:00:00Z"));
+  h.d.origin = "https://lotse.example.workers.dev";
+  await handleUpdate(msg(42, "/start"), h.d);
+  await handleUpdate(msg(42, "/map"), h.d);
+  assert.deepEqual(h.sent.at(-1)!.kb, [[{ text: "🗺 Открыть карту", web_app: { url: "https://lotse.example.workers.dev/app" } }]]);
+  await handleUpdate(msg(42, "51.3017,12.3048 → Leipzig Hbf"), h.d);
+  await handleUpdate(cb(42, "w:id2:0"), h.d);
+  assert.deepEqual(h.sent.at(-1)!.kb![0][1], { text: "🗺 На карте", web_app: { url: "https://lotse.example.workers.dev/app" } });
 });
