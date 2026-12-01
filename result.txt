@@ -1,0 +1,65 @@
+# .github/probe/overpass.mjs
+POST https://overpass-api.de/api/interpreter: HTTP 200 · 80 · 36089 ms
+GET  https://overpass-api.de/api/interpreter: HTTP 200 · 80 · 39204 ms
+POST https://lz4.overpass-api.de/api/interpreter: FAILED timeout 40s · 40000 ms
+GET  https://lz4.overpass-api.de/api/interpreter: HTTP 502 · not json: # 502 Gateway Timeout This Overpass API server is currently at capacity. All qu · 407 ms
+POST https://z.overpass-api.de/api/interpreter: HTTP 200 · 80 · 36285 ms
+GET  https://z.overpass-api.de/api/interpreter: HTTP 502 · not json: # 502 Gateway Timeout This Overpass API server is currently at capacity. All qu · 120 ms
+POST https://overpass.kumi.systems/api/interpreter: FAILED timeout 40s · 40000 ms
+GET  https://overpass.kumi.systems/api/interpreter: FAILED timeout 40s · 39999 ms
+POST https://overpass.private.coffee/api/interpreter: FAILED timeout 40s · 40000 ms
+GET  https://overpass.private.coffee/api/interpreter: FAILED timeout 40s · 40000 ms
+POST https://maps.mail.ru/osm/tools/overpass/api/interpreter: HTTP 200 · 80 · 6733 ms
+GET  https://maps.mail.ru/osm/tools/overpass/api/interpreter: HTTP 200 · 80 · 4649 ms
+again main #1: HTTP 502 · not json: # 502 Gateway Timeout This Overpass API server is currently at capacity. All qu · 424 ms
+again main #2: HTTP 502 · not json: # 502 Gateway Timeout This Overpass API server is currently at capacity. All qu · 134 ms
+again main #3: HTTP 502 · not json: # 502 Gateway Timeout This Overpass API server is currently at capacity. All qu · 134 ms
+# .github/probe/shapes.mjs
+
+## Eilenburg Dr.-Külz-Ring → Leipzig Hbf — detailedLegs=false
+WALK  START → Eilenburg, Bahnhof: points=0 stops=2 len=0 source=
+SUBURBAN S4 Eilenburg, Bahnhof → Leipzig-Thekla, Bahnhof: points=0 stops=6 len=0 source=de_VBB.gtfs.zip/stop_times.txt:170987:170999
+WALK  Leipzig-Thekla, Bahnhof → Leipzig-Thekla: points=0 stops=2 len=0 source=
+BUS S4 Leipzig-Thekla → Leipzig Hbf: points=0 stops=4 len=0 source=de_DELFI.gtfs.zip/stop_times.txt:34019358:34019361
+WALK  Leipzig Hbf → END: points=0 stops=2 len=0 source=
+
+## Eilenburg Dr.-Külz-Ring → Leipzig Hbf — detailedLegs=true
+WALK  START → Eilenburg, Bahnhof: points=120 stops=2 len=120 source=
+SUBURBAN S4 Eilenburg, Bahnhof → Leipzig-Thekla, Bahnhof: points=191 stops=6 len=191 source=de_VBB.gtfs.zip/stop_times.txt:170987:170999
+WALK  Leipzig-Thekla, Bahnhof → Leipzig-Thekla: points=0 stops=2 len=0 source=
+BUS S4 Leipzig-Thekla → Leipzig Hbf: points=359 stops=4 len=359 source=de_DELFI.gtfs.zip/stop_times.txt:34019358:34019361
+WALK  Leipzig Hbf → END: points=55 stops=2 len=55 source=
+
+## Eilenburg Dr.-Külz-Ring → Eilenburg Bahnhof (bus) — detailedLegs=false
+WALK  START → Eilenburg, Dr.-Külz-Ring: points=0 stops=2 len=0 source=
+BUS 232 Eilenburg, Dr.-Külz-Ring → Eilenburg, Bahnhof (Bus): points=0 stops=2 len=0 source=de_DELFI.gtfs.zip/stop_times.txt:21270549:21270571
+WALK  Eilenburg, Bahnhof (Bus) → END: points=0 stops=2 len=0 source=
+
+## Eilenburg Dr.-Külz-Ring → Eilenburg Bahnhof (bus) — detailedLegs=true
+WALK  START → Eilenburg, Dr.-Külz-Ring: points=7 stops=2 len=7 source=
+BUS 232 Eilenburg, Dr.-Külz-Ring → Eilenburg, Bahnhof (Bus): points=29 stops=2 len=29 source=de_DELFI.gtfs.zip/stop_times.txt:21270549:21270571
+WALK  Eilenburg, Bahnhof (Bus) → END: points=49 stops=2 len=49 source=
+
+## Leipzig Hbf → Connewitz Kreuz (tram) — detailedLegs=false
+WALK  START → Leipzig, Hauptbahnhof (Tram/Bus): points=0 stops=2 len=0 source=
+TRAM 11 Leipzig, Hauptbahnhof (Tram/Bus) → Leipzig, Connewitzer Kreuz: points=0 stops=9 len=0 source=de_DELFI.gtfs.zip/stop_times.txt:1369641:1369668
+WALK  Leipzig, Connewitzer Kreuz → END: points=0 stops=2 len=0 source=
+
+## Leipzig Hbf → Connewitz Kreuz (tram) — detailedLegs=true
+WALK  START → Leipzig, Hauptbahnhof (Tram/Bus): points=41 stops=2 len=41 source=
+TRAM 11 Leipzig, Hauptbahnhof (Tram/Bus) → Leipzig, Connewitzer Kreuz: points=204 stops=9 len=204 source=de_DELFI.gtfs.zip/stop_times.txt:1369641:1369668
+WALK  Leipzig, Connewitzer Kreuz → END: points=71 stops=2 len=71 source=
+
+## Leipzig Markt → Leipzig Messe — detailedLegs=false
+WALK  START → Leipzig, Augustusplatz: points=0 stops=2 len=0 source=
+TRAM 16 Leipzig, Augustusplatz → Leipzig, Messegelände: points=0 stops=16 len=0 source=de_DELFI.gtfs.zip/stop_times.txt:4386879:4386905
+WALK  Leipzig, Messegelände → END: points=0 stops=2 len=0 source=
+
+## Leipzig Markt → Leipzig Messe — detailedLegs=true
+WALK  START → Leipzig, Augustusplatz: points=130 stops=2 len=130 source=
+TRAM 16 Leipzig, Augustusplatz → Leipzig, Messegelände: points=307 stops=16 len=307 source=de_DELFI.gtfs.zip/stop_times.txt:4386879:4386905
+WALK  Leipzig, Messegelände → END: points=28 stops=2 len=28 source=
+
+## /trip 20261201_21:09_de-VBB_312558692 detailedLegs=false: points=0 stops=13
+
+## /trip 20261201_21:09_de-VBB_312558692 detailedLegs=true: points=421 stops=13
