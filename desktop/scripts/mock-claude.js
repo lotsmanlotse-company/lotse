@@ -16,6 +16,11 @@
         leg.to.arrival = late(leg.to.arrival || leg.endTime);
         return { payload: { line: "x", checked_at: "now", source: "Transitous", raw_trip: Object.assign({}, p.raw_itineraries[0], { legs: [leg] }) } };
       }
+      if (tool === "map_fetch") {
+        if (input.url.includes("/styles/")) return { payload: { json: { version: 8, sources: {}, layers: [{ id: "bg", type: "background", paint: { "background-color": "#eceee9" } }], glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf" } } };
+        return { payload: { base64: "", content_type: "application/x-protobuf" } };
+      }
+      if (tool === "reverse_geocode") return { payload: { results: [{ name: "Lützner Straße 90", type: "ADDRESS" }, { name: "Leipzig, Lindenauer Markt", type: "STOP" }] } };
       if (tool === "find_place") return { payload: { results: [{ name: "Karl-Liebknecht-Straße 12", city: "Leipzig", lat: 51.3247, lon: 12.3721 }] } };
       throw { code: "tool_error", message: "?" };
     },

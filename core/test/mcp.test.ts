@@ -9,6 +9,7 @@ import { loadConfig } from "../src/config.js";
 import { setFetch } from "../src/http.js";
 import { createServer } from "../src/tools.js";
 
+const mapHits: string[] = [];
 const fx = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 
 async function connect(env: Record<string, string> = {}) {
@@ -26,6 +27,12 @@ setFetch(async (url, init) => {
   if (u.pathname === "/api/v1/geocode") return new Response(fx("geocode-hbf.json"), { status: 200 });
   if (u.pathname === "/api/v6/plan") return new Response(fx("plan-two-changes.json"), { status: 200 });
   if (u.pathname === "/api/v6/stoptimes") return new Response(fx("stoptimes-hbf.json"), { status: 200 });
+  if (u.pathname === "/api/v1/reverse-geocode") return new Response(JSON.stringify([{ type: "ADDRESS", name: "Brühl 1", id: "a", lat: 51.343, lon: 12.377, areas: [{ name: "Leipzig", adminLevel: 8, default: true }] }]), { status: 200 });
+  if (u.hostname === "tiles.openfreemap.org") {
+    mapHits.push(u.pathname);
+    if (u.pathname.startsWith("/styles/")) return new Response(JSON.stringify({ version: 8, sources: {}, layers: [] }), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response(new Uint8Array([1, 2, 3, 250]), { status: 200, headers: { "content-type": "application/x-protobuf" } });
+  }
   if (u.pathname === "/api/v6/trip") {
     // A /trip answer built from the recorded plan: tram 1, 3 minutes late.
     const leg = JSON.parse(fx("plan-two-changes.json")).itineraries[0].legs.find((l: any) => l.routeShortName === "1");
@@ -43,7 +50,7 @@ setFetch(async (url, init) => {
 test("lists the six tools with read-only hints", async () => {
   const client = await connect();
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((t) => t.name).sort(), ["departures", "elevators", "find_place", "lotse_about", "plan_trip", "station_board", "trip_status"]);
+  assert.deepEqual(tools.map((t) => t.name).sort(), ["departures", "elevators", "find_place", "lotse_about", "map_fetch", "plan_trip", "reverse_geocode", "station_board", "trip_status"]);
   assert.ok(tools.every((t) => t.annotations?.readOnlyHint === true));
   assert.match(client.getInstructions() ?? "", /только из инструментов Lotse/);
 });
@@ -72,7 +79,7 @@ test("plan_trip raw: MOTIS itineraries without geometry, place coordinates", asy
   assert.equal(out.raw_itineraries.length, out.options.length);
   const legs = out.raw_itineraries[0].legs;
   assert.ok(legs.some((l: any) => l.mode === "BUS" && l.from.lat > 51));
-  assert.ok(legs.every((l: any) => !("legGeometry" in l)));
+  assert.ok(legs.every((l: any) => !("steps" in l)), "walking steps dropped");
   assert.equal(out.from.lat, 51.3017);
   const plain: any = await client.callTool({ name: "plan_trip", arguments: { from: "51.3017,12.3048", to: "Leipzig Hbf" } });
   assert.equal(JSON.parse(plain.content[0].text).raw_itineraries, undefined);
@@ -86,8 +93,25 @@ test("trip_status: live times per stop and the raw trip", async () => {
   assert.equal(out.line, "1");
   assert.equal(out.stops[0].delay_min, 3);
   assert.equal(out.stops.at(-1).name, "Leipzig, Hauptbahnhof (Tram/Bus)");
-  assert.ok(!("legGeometry" in out.raw_trip.legs[0]));
+  assert.equal(out.raw_trip.legs[0].legGeometry.points, "xxxx", "the line stays for the map");
   assert.match(out.source, /Transitous/);
+});
+
+test("map_fetch: OpenFreeMap only, JSON or bytes, cached; reverse_geocode names a point", async () => {
+  const client = await connect();
+  const call = async (args: any, name = "map_fetch") => client.callTool({ name, arguments: args }) as any;
+  let r = await call({ url: "https://tiles.openfreemap.org/styles/positron" });
+  assert.deepEqual(JSON.parse(r.content[0].text), { json: { version: 8, sources: {}, layers: [] } });
+  r = await call({ url: "https://tiles.openfreemap.org/planet/20261126/14/8800/5400.pbf" });
+  assert.deepEqual(JSON.parse(r.content[0].text), { base64: "AQID+g==", content_type: "application/x-protobuf" });
+  const before = mapHits.length;
+  await call({ url: "https://tiles.openfreemap.org/planet/20261126/14/8800/5400.pbf" });
+  assert.equal(mapHits.length, before, "second time from the cache");
+  r = await call({ url: "https://evil.example/x.pbf" });
+  assert.ok(r.isError);
+  assert.match(r.content[0].text, /tiles\.openfreemap\.org/);
+  r = await call({ lat: 51.343, lon: 12.377 }, "reverse_geocode");
+  assert.equal(JSON.parse(r.content[0].text).results[0].name, "Brühl 1");
 });
 
 test("station_board without keys explains how to add them", async () => {
@@ -136,7 +160,7 @@ test("bundled server speaks MCP over stdio", { skip: !process.env.LOTSE_TEST_BUN
   for (let i = 0; i < 50 && lines.length < 2; i++) await new Promise((r) => setTimeout(r, 50));
   child.kill();
   assert.equal(lines[0].result.serverInfo.name, "lotse");
-  assert.equal(lines[1].result.tools.length, 7);
+  assert.equal(lines[1].result.tools.length, 9);
 });
 
 test("elevators without keys fails fast, before any network call", async () => {

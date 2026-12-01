@@ -15,4 +15,6 @@ await build({
   banner: { js: "// Lotse Desktop — https://github.com/lotsmanlotse-company/lotse (MIT)" },
 });
 copyFileSync("index.html", "dist/index.html");
+// MapLibre's stylesheet ships as one of the page's own files (only Google Fonts may be loaded as CSS).
+copyFileSync("node_modules/maplibre-gl/dist/maplibre-gl.css", "dist/maplibre-gl.css");
 console.log(`dist/app.js ${(statSync("dist/app.js").size / 1024).toFixed(1)} KB, dist/index.html ${(statSync("dist/index.html").size / 1024).toFixed(1)} KB`);

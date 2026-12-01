@@ -8,6 +8,7 @@ import { DB_ATTRIBUTION, fetchDepartureBoard, fetchFacilities, fetchStationFacil
 import { HttpError } from "./http.js";
 import { resolvePlace } from "./places.js";
 import { clock, delayMinutes, parseUserTime } from "./time.js";
+import { fetchMapResource } from "./map.js";
 import { describeMatch, lineName, mapItinerary, mapStopTime, Transitous, TRANSITOUS_ATTRIBUTION, type MotisItinerary, type MotisLeg } from "./transitous.js";
 import { CATEGORY_ORDER, describeFilter, modesFor, type Category } from "./modes.js";
 
@@ -29,9 +30,9 @@ function ok(data: Json, source: string) {
   return { content: [{ type: "text" as const, text: JSON.stringify(payload, null, 1) }] };
 }
 
-/** MOTIS itinerary without map geometry: small enough to pass to the desktop app. */
+/** MOTIS itinerary for the desktop app: the line geometry stays (the map draws it), walking steps go. */
 function slimItinerary(it: MotisItinerary): MotisItinerary {
-  return { ...it, legs: it.legs.map(({ legGeometry: _g, steps: _s, ...l }: MotisLeg & { legGeometry?: unknown; steps?: unknown }) => l) };
+  return { ...it, legs: it.legs.map(({ steps: _s, ...l }: MotisLeg & { steps?: unknown }) => l) };
 }
 
 function fail(err: unknown) {
@@ -181,6 +182,42 @@ export function createServer(cfg: Config): McpServer {
           },
           TRANSITOUS_ATTRIBUTION,
         );
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "reverse_geocode",
+    {
+      title: "Что за место",
+      description: "Ближайшие адреса, места и остановки к точке (широта, долгота). Например, чтобы назвать точку, выбранную на карте.",
+      inputSchema: { lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180) },
+      annotations: readOnly,
+    },
+    async ({ lat, lon }) => {
+      try {
+        const res = await tr.reverseGeocode(lat, lon);
+        return ok({ results: res.slice(0, 5).map(describeMatch) }, TRANSITOUS_ATTRIBUTION);
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "map_fetch",
+    {
+      title: "Данные карты",
+      description: "Только для карты Lotse Desktop: стиль, тайлы, шрифты и значки OpenFreeMap по адресу https://tiles.openfreemap.org/… В чате не нужно.",
+      inputSchema: { url: z.string().url().max(500) },
+      annotations: readOnly,
+    },
+    async ({ url }) => {
+      try {
+        const r = await fetchMapResource(url, cfg.userAgent);
+        return { content: [{ type: "text" as const, text: JSON.stringify(r) }] };
       } catch (e) {
         return fail(e);
       }

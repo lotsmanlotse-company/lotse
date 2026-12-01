@@ -121,8 +121,10 @@ export function makeStore(db: Db | null): Store {
     },
     async saveTrip(t) {
       mem.trip = t;
-      LS.set("trip", t);
-      if (db) await q.trip(() => (t ? db.doc("lotse/trip").set({ trip: JSON.stringify(t), at: Date.now() }) : db.doc("lotse/trip").delete()));
+      LS.set("trip", t && JSON.parse(JSON.stringify(t, (k, v) => (k === "legGeometry" ? undefined : v))));
+      // The watch keeps its own thinned lines, so the raw geometry is not stored (the database caps a document at 256 KiB).
+      const json = t ? JSON.stringify(t, (k, v) => (k === "legGeometry" ? undefined : v)) : "";
+      if (db) await q.trip(() => (t ? db.doc("lotse/trip").set({ trip: json, at: Date.now() }) : db.doc("lotse/trip").delete()));
     },
     async addJournal(e) {
       mem.journal = [e, ...mem.journal.filter((x) => x.id !== e.id)];

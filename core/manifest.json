@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "lotse",
   "display_name": "Lotse",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Маршруты, табло и лифты по Германии в реальном времени (пилот: Лейпциг).",
   "long_description": "Lotse Core — локальный MCP-сервер. Строит маршруты общественным транспортом с учётом вашей скорости ходьбы и запаса на пересадках (Transitous), показывает табло любой остановки, официальное табло поездов DB с путями и отменами (OpenBoards) и состояние лифтов на вокзалах (FaSta). Ключи хранятся в настройках Claude Desktop и не покидают ваш компьютер, кроме запросов к самим API DB.",
   "author": {
@@ -72,6 +72,14 @@
     {
       "name": "lotse_about",
       "description": "Версия, настройки и источники данных"
+    },
+    {
+      "name": "reverse_geocode",
+      "description": "Что за место у точки: ближайшие адреса и остановки"
+    },
+    {
+      "name": "map_fetch",
+      "description": "Данные карты OpenFreeMap для Lotse Desktop"
     }
   ],
   "user_config": {

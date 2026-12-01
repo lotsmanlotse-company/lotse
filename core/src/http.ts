@@ -60,6 +60,23 @@ export async function requestJson<T>(url: string, userAgent: string, opts: Reque
   }
 }
 
+/** Raw bytes (map tiles, fonts, sprites) with their content type. */
+export async function requestBytes(url: string, userAgent: string, timeoutMs = 20000): Promise<{ bytes: Uint8Array; contentType: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res: Response;
+  try {
+    res = await fetchImpl(url, { headers: { "User-Agent": userAgent }, signal: controller.signal });
+  } catch (err) {
+    const reason = (err as Error).name === "AbortError" ? "timeout" : (err as Error).message;
+    throw new HttpError(`network error (${reason})`, 0, redact(url));
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!res.ok) throw new HttpError(`HTTP ${res.status}`, res.status, redact(url));
+  return { bytes: new Uint8Array(await res.arrayBuffer()), contentType: res.headers.get("content-type") ?? "application/octet-stream" };
+}
+
 function redact(url: string): string {
   return url.replace(/(api[-_]?key|client[-_]?id)=[^&]+/gi, "$1=***");
 }

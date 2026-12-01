@@ -13,6 +13,8 @@ import { makeShell, SHORTCUT, type Shell } from "./shell.js";
 import { DEFAULT_PROFILE, effectiveKmh, makeStore, stats, type Profile, type Store } from "./store.js";
 import { alerts, arrival, due, findPlanB, handoffLink, journalEntry, leaveAt, newTrip, phase, plain, refresh, switchTo, type Trip } from "./trip.js";
 import { ago, countdown, delayClass, delayText, minutesUntil } from "./fmt.js";
+import { MapView } from "./mapview.js";
+import { mapLegs } from "../../cloud/src/watch.js";
 import type { MotisItinerary } from "../../core/src/transitous.js";
 
 
@@ -76,7 +78,7 @@ const S = {
   booted: false,
 };
 
-const VIEWS = ["now", "trip", "ask", "journal", "profile"] as const;
+const VIEWS = ["now", "trip", "map", "ask", "journal", "profile"] as const;
 type View = (typeof VIEWS)[number];
 
 function view(): View {
@@ -90,7 +92,46 @@ function show() {
   document.querySelectorAll<HTMLElement>("nav a").forEach((a) => (a.dataset.nav === v ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   if (v === "journal") renderJournal();
   if (v === "profile") renderProfile();
+  if (v === "map") mapView.open();
 }
+
+// ---------- Карта ----------
+
+const mapView = new MapView($("mapbox"), $("mappanel"), {
+  get lotse() {
+    return S.lotse;
+  },
+  places: () => S.profile.places,
+  tripLegs: (now) => (S.trip ? mapLegs(S.trip.watch, now) : undefined),
+  tripTitle: () => S.trip?.meta.title,
+  routeTo: (to) => {
+    const saved = S.profile.places.find((p) => p.key === to.value);
+    const dest = saved ? { value: `${saved.lat.toFixed(6)},${saved.lon.toFixed(6)}`, label: saved.key } : to;
+    const home = S.profile.places.find((p) => p.key === "дом" && p.key !== saved?.key);
+    location.hash = "#now";
+    if (!home) {
+      S.last = null;
+      S.searchError = `Откуда едем в «${dest.label}»? Сохраните «дом» в профиле или напишите «откуда → ${dest.value}».`;
+      ($("q") as HTMLInputElement).value = `… → ${dest.value}`;
+      return renderResults();
+    }
+    ($("q") as HTMLInputElement).value = `дом → ${dest.label}`;
+    runQuery({ from: `${home.lat.toFixed(6)},${home.lon.toFixed(6)}`, fromLabel: "дом", to: dest.value, toLabel: dest.label });
+  },
+  savePlace: async (p) => {
+    S.profile.places = [...S.profile.places.filter((x) => x.key !== p.key), p];
+    await S.store.saveProfile(S.profile);
+    renderChips();
+    alertNote(`Сохранено место «${p.key}».`);
+  },
+  deletePlace: async (key) => {
+    S.profile.places = S.profile.places.filter((x) => x.key !== key);
+    await S.store.saveProfile(S.profile);
+    renderChips();
+  },
+  startOption: (i) => startTrip(i),
+  note: (text) => alertNote(text),
+});
 
 // ---------- banners ----------
 
@@ -184,7 +225,13 @@ async function search(text: string) {
     renderResults();
     return;
   }
-  const q = r.q;
+  await runQuery(r.q);
+}
+
+/** Plans a parsed query (from the search box or «Маршрут сюда» on the map) and shows the options. */
+async function runQuery(q: Query) {
+  S.checks.clear();
+  S.replaceAsk = -1;
   if (!q.include?.length && !q.exclude?.length && S.filter.length) q.include = S.filter;
   S.searching = true;
   S.searchError = "";
@@ -289,6 +336,7 @@ function optionRow(o: MappedOption, i: number, raw: MotisItinerary | undefined, 
         : null,
       h("button", { class: "btn primary", type: "button", disabled: !raw || !first, onclick: () => startTrip(i) }, replacing ? "Да, заменить" : "Еду"),
       replacing ? h("button", { class: "btn small", type: "button", onclick: () => ((S.replaceAsk = -1), renderResults()) }, "Нет") : null,
+      raw ? h("button", { class: "btn small", type: "button", onclick: () => mapView.showOption(raw, `Выход ${leave ? clockWithDay(leave, new Date(now)) : o.depart} · прибытие ${o.arrive}`, i) }, "На карте") : null,
       S.sample ? h("button", { class: "btn small", type: "button", disabled: check?.busy, onclick: () => checkOption(i) }, "Проверить ИИ") : null,
     ),
     check ? h("div", { class: "ai", id: `ai${i}` }, check.text, check.warn ? h("span", { class: "warn" }, check.warn) : null) : null,
@@ -548,6 +596,7 @@ function renderTrip() {
       { class: "fresh" },
       h("span", { id: "fresh" }, freshnessText(t, now)),
       t.stale ? h("span", { class: "risk-bad" }, `Не удалось обновить: ${t.stale} Показываю последние данные.`) : null,
+      h("a", { href: "#map" }, "🗺 На карте"),
       link ? h("a", { href: link, target: "_blank", rel: "noopener" }, "📱 Следить в Telegram") : null,
       h("button", { class: "btn small", type: "button", onclick: stopTrip }, Date.now() - S.stopAsk < 5000 ? "Точно остановить?" : "Остановить слежение"),
     ),

@@ -41,7 +41,7 @@ const server = createServer((req, res) => {
   const path = join(dist, (req.url ?? "/").split("?")[0] === "/" ? "index.html" : (req.url ?? "").split("?")[0]);
   try {
     const body = readFileSync(path);
-    res.writeHead(200, { "content-type": extname(path) === ".js" ? "text/javascript" : "text/html; charset=utf-8" });
+    res.writeHead(200, { "content-type": extname(path) === ".js" ? "text/javascript" : extname(path) === ".css" ? "text/css" : "text/html; charset=utf-8" });
     res.end(body);
   } catch {
     res.writeHead(404).end();
@@ -49,7 +49,7 @@ const server = createServer((req, res) => {
 }).listen(0);
 const port = (server.address() as any).port;
 
-const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox"] });
+const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 
 async function run(name: string, installed: boolean, width: number, height: number, mini = false) {
   const page = await browser.newPage({ viewport: { width, height } });
@@ -59,6 +59,7 @@ async function run(name: string, installed: boolean, width: number, height: numb
   await page.exposeFunction("__plan", () => payloadPlan);
   await page.addInitScript({ content: `window.__cfg = ${JSON.stringify({ installed, mini })};` });
   await page.addInitScript({ content: readFileSync(new URL("./mock-claude.js", import.meta.url), "utf8") });
+  await page.route("https://unpkg.com/**", (route: any) => route.fulfill({ contentType: "text/javascript", body: readFileSync("/tmp/ml/node_modules/maplibre-gl/dist/maplibre-gl.js") }));
   await page.goto(`http://localhost:${port}/`);
   await page.waitForTimeout(400);
   return { page, errors };
@@ -130,9 +131,6 @@ const shot = (page: any, name: string) => page.screenshot({ path: join(dist, "sh
   // A bare destination now plans from home.
   await dark.page.goto(`http://localhost:${port}/#now`);
   await dark.page.waitForTimeout(300);
-  await dark.page.click("#placeChips button");
-  await dark.page.waitForTimeout(300);
-  console.log("home chip:", await dark.page.textContent("#results"));
   await dark.page.fill("#q", "Messe");
   await dark.page.click("form#search button[type=submit]");
   await dark.page.waitForTimeout(500);
@@ -145,7 +143,18 @@ const shot = (page: any, name: string) => page.screenshot({ path: join(dist, "sh
   await dark.page.goto(`http://localhost:${port}/#journal`);
   await dark.page.waitForTimeout(400);
   await shot(dark.page, "10-journal");
-  console.log("other errors:", narrow.errors, mini.errors, dark.errors);
+  // Map: the trip, then a picked point.
+  const m = await run("map", false, 1100, 800);
+  await m.page.evaluate((t: string) => localStorage.setItem("lotse.trip", t), trip);
+  await m.page.goto(`http://localhost:${port}/#map`);
+  await m.page.reload();
+  await m.page.waitForTimeout(3000);
+  await shot(m.page, "12-map-trip");
+  await m.page.mouse.click(420, 380);
+  await m.page.waitForTimeout(800);
+  await shot(m.page, "13-map-pick");
+  console.log("map calls:", JSON.stringify((await m.page.evaluate(() => (window as any).__log.map((x: any) => x[0]))).filter((x: string) => x !== "trip_status").slice(-6)));
+  console.log("other errors:", narrow.errors, mini.errors, dark.errors, m.errors);
 }
 await browser.close();
 server.close();

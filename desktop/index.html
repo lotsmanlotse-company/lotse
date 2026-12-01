@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap" rel="stylesheet">
+<link href="maplibre-gl.css" rel="stylesheet">
 <style>
 /* VOICE: a calm station timetable — few words, big numbers, one instruction at a time.
    IDEA: the yellow «Abfahrt» sheet on a German platform: hanging times on the left, lines to the right.
@@ -106,6 +107,15 @@ form.search input{font-size:20px;padding:10px 14px;border:2px solid var(--ink);b
 .fresh{margin-top:16px;font-size:13px;color:var(--grey);display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}
 .fresh a{color:inherit}
 .empty{padding:28px 0;color:var(--grey);font-size:18px;max-width:60ch}
+/* map */
+.mapwrap{position:relative;height:max(420px,calc(100vh - 190px));border:2px solid var(--ink)}
+#mapbox{position:absolute;inset:0}
+#mappanel{position:absolute;top:12px;right:12px;width:min(320px,calc(100% - 24px));background:var(--bg);border:2px solid var(--ink);padding:12px 14px;display:flex;flex-direction:column;gap:8px;z-index:2;max-height:calc(100% - 24px);overflow:auto}
+#mappanel h3{margin:0;font-size:19px}
+#mappanel p{margin:0}
+.mapsave{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+.mapfield{min-height:44px;padding:6px 10px;border:1.5px solid var(--ink);background:var(--bg);font-size:16px;width:100%}
+@media(max-width:600px){#mappanel{top:auto;bottom:12px}}
 /* ask */
 .chat{display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
 .msg{max-width:72ch;padding:10px 14px;white-space:pre-line}
@@ -160,6 +170,7 @@ body.mini #mini{display:flex;height:100vh;align-items:center;gap:14px;padding:0 
   <nav aria-label="Разделы">
     <a href="#now" data-nav="now">Сейчас</a>
     <a href="#trip" data-nav="trip">Поездка<span class="badge" id="tripBadge" hidden></span></a>
+    <a href="#map" data-nav="map">Карта</a>
     <a href="#ask" data-nav="ask">Спросить</a>
     <a href="#journal" data-nav="journal">Журнал</a>
     <a href="#profile" data-nav="profile">Профиль</a>
@@ -183,6 +194,14 @@ body.mini #mini{display:flex;height:100vh;align-items:center;gap:14px;padding:0 
   <section data-view="trip" aria-labelledby="h-trip">
     <h2 id="h-trip" class="wide">Поездка</h2>
     <div id="trip"></div>
+  </section>
+
+  <section data-view="map" aria-label="Карта">
+    <div class="mapwrap">
+      <div id="mapbox" role="application" aria-label="Карта: щёлкните, чтобы выбрать цель"></div>
+      <aside id="mappanel" aria-live="polite"></aside>
+    </div>
+    <p class="muted small">Карта © OpenFreeMap, OpenMapTiles, участники OpenStreetMap. Данные приходят через Lotse Core.</p>
   </section>
 
   <section data-view="ask" aria-labelledby="h-ask">
