@@ -117,7 +117,7 @@ test("watch: walking, slack, leave reminder, delay and platform alerts", () => {
   assert.equal(
     alerts[0].html,
     [
-      "🚶 <b>Пора выходить</b>",
+      "🚶 <b>Пора идти на остановку</b>",
       "🚌 <b>65</b> → (+) Bus&gt; Markranstädt уходит в <b>21:22</b> с Wasserturmweg.",
       "Идти 8 мин — с запасом 2 мин.",
       "Идёт по расписанию.",
@@ -304,7 +304,7 @@ test("bot: route → watch → alerts → end-of-trip question", async () => {
   // 21:12 Berlin: time to leave.
   h.setNow(new Date("2026-11-30T20:12:00Z").getTime());
   await tick(h.d);
-  assert.match(h.sent.at(-1)!.html, /Пора выходить/);
+  assert.match(h.sent.at(-1)!.html, /Пора идти на остановку/);
   assert.equal(h.takeAlarm(), new Date("2026-11-30T20:13:00Z").getTime());
 
   // Tram 1 picks up 9 minutes of delay → the change at Hbf is at risk.
@@ -539,4 +539,47 @@ test("DB board and lifts in style B", () => {
   assert.match(ok, /🟢 <b>Всё работает<\/b> · лифтов 1, эскалаторов 0/);
   const bad = formatLifts("Leipzig Hbf", mapFacilities([{ equipmentnumber: 2, type: "ELEVATOR", state: "INACTIVE", stationnumber: 1, description: "zu Gleis 10", operationalResumeDate: "2026-12-03" }]), "DB");
   assert.match(bad, /🔴 <b>Не работают: лифтов 1 из 1, эскалаторов 0 из 0<\/b>\n❌ лифт zu Gleis 10 · обещают к 2026-12-03/);
+});
+
+// ---------- «скоро выходить» ----------
+
+test("watch: reminds to get off a few minutes before each stop where you leave the vehicle", () => {
+  const itin = planWithTrips().itineraries[0];
+  const w = createWatch(itin, 1, "w1", "дом → Messe", "x");
+  w.leaveSent = true;
+  assert.equal(w.alightLeadMin, 3);
+  assert.equal(w.walkAfter, 4);
+  // Bus 65: 21:22 → 21:27 Berlin. Before it leaves — nothing.
+  assert.ok(!evaluate(w, new Date("2026-11-30T20:20:00Z").getTime()).some((a) => a.html.startsWith("🔔")));
+  // 21:24 → three minutes before Schönauer/Ratzelstr., where the change to tram 1 is.
+  w.legs[0].between = [{ name: "Leipzig, Weidenweg", time: "2026-11-30T20:25:00Z" }];
+  let a = evaluate(w, new Date("2026-11-30T20:24:00Z").getTime()).filter((x) => x.html.startsWith("🔔"));
+  assert.equal(
+    a[0].html,
+    [
+      "🔔 <b>Через 3 мин выходить: Schönauer/Ratzelstr.</b>",
+      "Осталось остановок: 2.",
+      "Дальше пересадка: 🚋 <b>1</b> → Mockau, Post в <b>21:38</b> — идти 5 мин, запас 6 мин.",
+    ].join("\n"),
+  );
+  // Only once.
+  assert.equal(evaluate(w, new Date("2026-11-30T20:25:00Z").getTime()).filter((x) => x.html.startsWith("🔔")).length, 0);
+  // Last vehicle: tram 16 arrives 22:36 → reminder at 22:33 with the walk to the destination.
+  a = evaluate(w, new Date("2026-11-30T21:33:00Z").getTime()).filter((x) => x.html.startsWith("🔔"));
+  assert.equal(a[0].html, "🔔 <b>Через 3 мин выходить: Messegelände</b>\nСледующая остановка — ваша.\nДальше пешком 4 мин — и вы на месте.");
+});
+
+test("/exit changes how early the bot says «выходить»", async () => {
+  const h = harness(new Date("2026-11-30T19:00:00Z").getTime());
+  await handleUpdate(msg(5, "/start"), h.d);
+  await handleUpdate(msg(5, "/exit"), h.d);
+  assert.match(h.sent.at(-1)!.html, /за <b>3 мин<\/b>/);
+  await handleUpdate(msg(5, "/exit 5"), h.d);
+  assert.match(h.sent.at(-1)!.html, /за <b>5 мин<\/b>/);
+  await handleUpdate(msg(5, "51.3017,12.3048 → Leipzig Hbf"), h.d);
+  const cbData = h.sent.at(-1)!.kb![0][0].callback_data;
+  await handleUpdate(cb(5, cbData), h.d);
+  const w = [...(await h.d.store.list<Watch>("watch:")).values()][0];
+  assert.equal(w.alightLeadMin, 5);
+  assert.deepEqual(parseIntent("выходить за 4 мин"), { kind: "alightLead", minutes: 4 });
 });

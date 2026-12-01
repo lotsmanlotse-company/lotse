@@ -25,6 +25,9 @@ export interface WatchLeg {
   notifiedDep: string;
   notifiedTrack?: string;
   notifiedCancel: boolean;
+  /** Stops the vehicle passes after boarding, before the stop where you get off (live times). */
+  between?: { name: string; time: string }[];
+  alightNotified?: boolean;
 }
 
 export interface Watch {
@@ -40,6 +43,10 @@ export interface Watch {
   leaveSent: boolean;
   slackWarned: boolean[];
   finished: boolean;
+  /** Minutes before arrival at each stop where you get off to say "скоро выходить". */
+  alightLeadMin?: number;
+  /** Walking minutes after the last vehicle to the destination. */
+  walkAfter?: number;
 }
 
 export interface Alert {
@@ -56,7 +63,13 @@ export const LEAD_MS = 45 * MIN;
 
 const shortName = short;
 
-export function createWatch(it: MotisItinerary, chatId: number, id: string, title: string, toPlace: string): Watch {
+export const DEFAULT_ALIGHT_LEAD = 3;
+
+function stopTime(p: MotisPlace): string | undefined {
+  return p.departure ?? p.arrival ?? p.scheduledDeparture ?? p.scheduledArrival;
+}
+
+export function createWatch(it: MotisItinerary, chatId: number, id: string, title: string, toPlace: string, alightLeadMin = DEFAULT_ALIGHT_LEAD): Watch {
   const legs: WatchLeg[] = [];
   const walkBefore: number[] = [];
   let walk = 0;
@@ -85,6 +98,7 @@ export function createWatch(it: MotisItinerary, chatId: number, id: string, titl
       notifiedDep: l.startTime,
       notifiedTrack: l.from.track,
       notifiedCancel: false,
+      between: (l.intermediateStops ?? []).map((p) => ({ name: p.name, time: stopTime(p) ?? "" })).filter((x) => x.time),
     });
   }
   return {
@@ -99,6 +113,8 @@ export function createWatch(it: MotisItinerary, chatId: number, id: string, titl
     leaveSent: false,
     slackWarned: legs.map(() => false),
     finished: false,
+    alightLeadMin,
+    walkAfter: Math.round(walk / 60),
   };
 }
 
@@ -136,6 +152,10 @@ export function applyTrip(w: Watch, legIdx: number, trip: MotisItinerary): void 
   if (alight?.arrival) leg.arr = alight.arrival;
   if (board?.track) leg.track = board.track;
   leg.cancelled = !!(t.cancelled || board?.cancelled || alight?.cancelled);
+  const all = [t.from, ...(t.intermediateStops ?? []), t.to];
+  const bi = board ? all.indexOf(board) : -1;
+  const ai = alight ? all.indexOf(alight) : -1;
+  if (bi >= 0 && ai > bi) leg.between = all.slice(bi + 1, ai).map((p) => ({ name: p.name, time: stopTime(p) ?? "" })).filter((x) => x.time);
 }
 
 const mins = (a: string, b: string) => Math.round((new Date(b).getTime() - new Date(a).getTime()) / MIN);
@@ -290,6 +310,37 @@ export function evaluate(w: Watch, now: number): Alert[] {
     }
   }
 
+  // "Скоро выходить": a few minutes before the vehicle reaches the stop where you get off.
+  // No GPS needed — we follow your vehicle's live position in the timetable.
+  const lead = w.alightLeadMin ?? DEFAULT_ALIGHT_LEAD;
+  w.legs.forEach((l, i) => {
+    if (l.cancelled || l.alightNotified) return;
+    const dep = new Date(l.dep).getTime();
+    const arr = new Date(l.arr).getTime();
+    if (now < dep || now >= arr + MIN || now < arr - lead * MIN) return;
+    l.alightNotified = true;
+    const left = Math.max(0, Math.round((arr - now) / MIN));
+    const stopsLeft = (l.between ?? []).filter((x) => new Date(x.time).getTime() > now).length + 1;
+    const where = esc(shortName(l.toName));
+    const last = i === w.legs.length - 1;
+    const head = left <= 1 ? `🔔 <b>Выходите на этой остановке: ${where}</b>` : `🔔 <b>Через ${left} мин выходить: ${where}</b>`;
+    const lines = [head];
+    if (left > 1) lines.push(stopsLeft === 1 ? "Следующая остановка — ваша." : `Осталось остановок: ${stopsLeft}.`);
+    if (!last) {
+      const next = w.legs[i + 1];
+      const walk = w.walkBefore[i + 1] ?? 0;
+      const slack = mins(l.arr, next.dep) - walk;
+      lines.push(
+        `Дальше пересадка: ${legTitle(next)} в <b>${esc(clock(next.dep))}</b>${next.fromName !== l.toName ? ` с ${esc(shortName(next.fromName))}` : ""}${walk ? ` — идти ${walk} мин` : ""}, запас ${Math.max(slack, 0)} мин.`,
+      );
+      if (slack < 1) lines.push("👉 Выходите первым и сразу идите на пересадку.");
+    } else {
+      const walkEnd = w.walkAfter ?? 0;
+      lines.push(walkEnd ? `Дальше пешком ${walkEnd} мин — и вы на месте.` : "Это конечная точка поездки.");
+    }
+    out.push({ html: lines.join("\n") });
+  });
+
   // Time to leave: first departure − walk to the stop − 2 min.
   const first = w.legs[0];
   if (first && !w.leaveSent && !first.cancelled) {
@@ -298,7 +349,7 @@ export function evaluate(w: Watch, now: number): Alert[] {
       w.leaveSent = true;
       const delay = mins(first.schedDep, first.dep);
       const lines = [
-        `🚶 <b>Пора выходить</b>`,
+        `🚶 <b>Пора идти на остановку</b>`,
         sentence(`${legTitle(first)} уходит в <b>${esc(clock(first.dep))}</b> с ${esc(shortName(first.fromName))}${first.track ? `, путь ${esc(first.track)}` : ""}`),
       ];
       if (walk0) lines.push(`Идти ${walk0} мин — с запасом 2 мин.`);

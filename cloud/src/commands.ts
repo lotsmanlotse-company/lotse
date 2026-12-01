@@ -33,6 +33,7 @@ export type Intent =
   | { kind: "tracked" }
   | { kind: "stats" }
   | { kind: "export" }
+  | { kind: "alightLead"; minutes?: number }
   | { kind: "unknown"; text: string };
 
 // "→" can also be written as "до" or "к": «Hbf до Messe», «Hbf к Messe» (the time «к 9:00» is taken off first).
@@ -104,6 +105,9 @@ export function parseIntent(raw: string): Intent {
   if (/^\/?(places|места|мои места)$/i.test(text)) return { kind: "places" };
   if (/^\/?(stats|статистика)$/i.test(text)) return { kind: "stats" };
   if (/^\/?(export|экспорт|выгрузка)$/i.test(text)) return { kind: "export" };
+  // "/exit 4", "выходить за 4 мин" — how early to say "скоро выходить".
+  const ex = /^(?:\/exit(?:@\w+)?|выходить за|напоминать выходить за)(?:\s+(\d{1,2}))?(?:\s*мин\w*)?$/i.exec(text);
+  if (ex) return { kind: "alightLead", minutes: ex[1] ? Number(ex[1]) : undefined };
 
   let rest: string | undefined;
   if ((rest = stripCommand(text, "place", "место")) !== undefined) {
@@ -170,7 +174,7 @@ export const HELP = [
   "<b>Отправления:</b> просто название остановки, например <code>Augustusplatz</code>",
   "<b>Только нужный транспорт:</b> <code>Augustusplatz трамваи</code>, <code>Hbf → Halle только поезда</code>, <code>… без автобусов</code> — или кнопки 🚆 🚈 🚋 🚌 под ответом",
   "<b>Поезда DB:</b> <code>/board Leipzig Hbf</code> · <b>Лифты:</b> <code>/lift Leipzig Hbf</code>",
-  "<b>Слежение:</b> кнопка «👁 Следить» под маршрутом. <code>/watching</code>, <code>/stop</code>",
+  "<b>Слежение:</b> кнопка «👁 Следить» под маршрутом. Напомню, когда пора выходить из дома и за 3 мин до вашей остановки (<code>/exit 5</code> — за 5 мин). <code>/watching</code>, <code>/stop</code>",
   "<b>Утренний дозор:</b> <code>/daily пн-пт 7:40 дом → работа</code> или <code>/daily будни к 9:00 дом → универ</code> — сам проверю дорогу и начну следить. <code>/daily</code> — список",
   "<b>Данные:</b> <code>/track Augustusplatz</code> — собирать опоздания остановки, <code>/stats</code> — что накопилось, <code>/export</code> — файл CSV",
 ].join("\n");

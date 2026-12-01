@@ -13,7 +13,7 @@ import { changesText, formatBoard, formatDepartures, formatLifts, formatRoute, i
 import { formatStats, inActiveHours, plural, MAX_TRACKED, nextSample, obsFromStopTimes, SAMPLE_EVERY_MS, toCsv, type Obs, type ObsStore, type TrackedStop } from "./obs.js";
 import { describePatrol, dueRun, nextFire, parsePatrol, type Patrol, type PatrolEnd } from "./patrol.js";
 import { esc, type Keyboard, type TgUpdate } from "./telegram.js";
-import { activeLegs, applyTrip, createWatch, describeWatch, evaluate, isOver, nextCheck, type Alert, type Watch } from "./watch.js";
+import { activeLegs, applyTrip, createWatch, DEFAULT_ALIGHT_LEAD, describeWatch, evaluate, isOver, nextCheck, type Alert, type Watch } from "./watch.js";
 
 export interface Store {
   get<T>(key: string): Promise<T | undefined>;
@@ -264,7 +264,8 @@ async function departuresAndSend(chatId: number, d: Deps, q: Extract<Query, { ki
 }
 
 async function startWatch(d: Deps, it: MotisItinerary, chatId: number, title: string, toPlace: string, trackStops = false): Promise<Watch | undefined> {
-  const w = createWatch(it, chatId, d.newId(), title, toPlace);
+  const lead = (await d.store.get<number>("alightLead")) ?? DEFAULT_ALIGHT_LEAD;
+  const w = createWatch(it, chatId, d.newId(), title, toPlace, lead);
   if (!w.legs.length) return undefined;
   await d.store.put(`watch:${w.id}`, w);
   // Boarding stops of regular (patrol) trips become delay-sampling stops, up to the limit.
@@ -485,6 +486,18 @@ async function onIntent(intent: Intent, chatId: number, d: Deps): Promise<void> 
       const rows = await d.obs.since(new Date(d.now() - 28 * 86_400_000).toISOString());
       const tracked = (await d.store.get<TrackedStop[]>("tracked")) ?? [];
       await d.tg.send(chatId, formatStats(rows, tracked, d.now()));
+      return;
+    }
+    case "alightLead": {
+      const cur = (await d.store.get<number>("alightLead")) ?? DEFAULT_ALIGHT_LEAD;
+      if (intent.minutes === undefined) {
+        await d.tg.send(chatId, `🔔 Напоминаю «скоро выходить» за <b>${cur} мин</b> до вашей остановки. Изменить: <code>/exit 5</code> (от 1 до 10).`);
+        return;
+      }
+      const m = Math.min(10, Math.max(1, intent.minutes));
+      await d.store.put("alightLead", m);
+      for (const [k, w] of await d.store.list<Watch>("watch:")) await d.store.put(k, { ...w, alightLeadMin: m });
+      await d.tg.send(chatId, `🔔 Готово: буду напоминать выходить за <b>${m} мин</b> до вашей остановки.`);
       return;
     }
     case "export": {
