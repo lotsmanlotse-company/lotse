@@ -63,7 +63,7 @@ export function tripNow(t: Trip, now: number): Now {
       targetLabel: "до выхода",
       leg: first,
       legIndex: 0,
-      text: `${vehicle(first)} в ${legStatus(first)} с ${short(first.fromName)} · ${arrText}`,
+      text: `${vehicle(first)} ${legStatus(first)} с ${short(first.fromName)} · ${arrText}`,
       precise,
     };
   }

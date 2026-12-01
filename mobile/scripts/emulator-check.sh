@@ -7,13 +7,17 @@ APK="$1"
 OUT="$2"
 PKG=com.lotsmanlotse.lotse
 mkdir -p "$OUT"
-shot() { sleep "${2:-6}"; adb exec-out screencap -p > "$OUT/$1.png"; echo "shot $1"; }
+# A slow emulator shows «… isn't responding» dialogs for the launcher: close them before each shot.
+calm() { adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1; }
+shot() { sleep "${2:-6}"; calm; sleep 1; adb exec-out screencap -p > "$OUT/$1.png"; echo "shot $1"; }
 link() { adb shell am start -W -a android.intent.action.VIEW -d "'$1'" "$PKG" >/dev/null; }
 fix() { adb emu geo fix "$2" "$1" >/dev/null; } # lat lon
 
 adb install -r -g "$APK" | tee "$OUT/install.txt"
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null
 adb shell cmd uimode night no
+adb shell settings put global hide_error_dialogs 1
+adb shell settings put global anr_show_background 0
 adb logcat -c
 fix 51.3397 12.3731                     # Markt
 adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null

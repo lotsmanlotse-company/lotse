@@ -1,7 +1,7 @@
 // One engine for the whole app (screens and the Android service share it) and the hooks screens use.
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { PermissionsAndroid, Platform, type Permission } from "react-native";
+import { AppState, PermissionsAndroid, Platform, type Permission } from "react-native";
 import LotseNative from "../modules/lotse-native";
 import { makeData } from "./data";
 import { Engine } from "./engine";
@@ -9,7 +9,7 @@ import { memoryNative, type NativeLike } from "./native";
 
 export const native: NativeLike = (LotseNative as unknown as NativeLike | null) ?? memoryNative();
 export const hasNative = !!LotseNative;
-export const engine = new Engine({ native, data: makeData() });
+export const engine = new Engine({ native, data: makeData(), isForeground: () => AppState.currentState === "active" });
 
 export function useEngine(): Engine {
   useSyncExternalStore(

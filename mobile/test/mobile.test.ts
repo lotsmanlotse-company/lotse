@@ -94,7 +94,7 @@ test("status: the big line follows the trip", () => {
   let s = tripNow(t, T("2026-11-30T20:05:00Z"));
   assert.equal(s.title, "Выходите через 7 мин");
   assert.equal(s.precise, true);
-  assert.match(s.text, /^Автобус 65 в 🟢 21:22 с Wasserturmweg · приезд 22:40$/);
+  assert.match(s.text, /^Автобус 65 🟢 21:22 с Wasserturmweg · приезд 22:40$/);
   assert.equal(tripNow(t, T("2026-11-30T18:00:00Z")).precise, false);
   assert.equal(tripNow(t, T("2026-11-30T18:00:00Z")).title, "Выход в 21:12");
   s = tripNow(t, T("2026-11-30T20:15:00Z"));
@@ -170,4 +170,13 @@ test("engine: settings stay, music rule and silence are honoured", async () => {
   assert.equal(again.settings.alightLead, 3);
   again.savePlace({ key: "дом", label: "Дом", lat: 51.3, lon: 12.3 });
   assert.equal(new Engine({ native, data: fakeData() }).mapData().places[0].key, "дом");
+});
+
+test("one version everywhere: app config, package and User-Agent", async () => {
+  const app = JSON.parse(readFileSync(join(process.cwd(), "app.json"), "utf8")).expo;
+  const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8"));
+  const { APP_VERSION, cfg } = await import("../src/data.js");
+  assert.equal(app.version, APP_VERSION);
+  assert.equal(pkg.version, APP_VERSION);
+  assert.match(cfg.userAgent, new RegExp(`^Lotse/${APP_VERSION.replace(/\./g, "\\.")}-android \\(\\+https://github.com/lotsmanlotse-company/lotse\\)$`));
 });

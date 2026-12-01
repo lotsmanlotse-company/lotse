@@ -55,6 +55,8 @@ export interface EngineDeps {
   native: NativeLike;
   data: PhoneData;
   now?: () => number;
+  /** The app is on screen: the trip screen shows the alert, so no pop-up over it. */
+  isForeground?: () => boolean;
 }
 
 const KEYS = { settings: "settings", trip: "trip", journal: "journal" };
@@ -284,7 +286,7 @@ export class Engine {
 
   private announce(a: { title: string; text: string; speech: string }, kind: Kind) {
     const s = this.settings;
-    this.d.native.notify(5000 + (this.noteSeq++ % 40), a.title, a.text);
+    if (!this.d.isForeground?.()) this.d.native.notify(5000 + (this.noteSeq++ % 40), a.title, a.text);
     if (s.vibrate) this.d.native.vibrate(PATTERNS[kind]);
     if (s.speak) void this.d.native.speak(a.speech, s.music === "pause" && PAUSES_MUSIC[kind]).catch(() => false);
   }

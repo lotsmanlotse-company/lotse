@@ -44,21 +44,23 @@ export function MapScreen({ goTrip }: { goTrip: () => void }) {
     }
   }, [e.followOnOpen, granted]);
 
+  // Positions for the accuracy readout; the dot itself is MapLibre's own (smooth, with heading).
+  useEffect(() => {
+    if (!granted) return;
+    const onPos = (p: GeolocationPosition) => setMe(p);
+    LocationManager.setMinDisplacement(0);
+    LocationManager.addListener(onPos);
+    return () => LocationManager.removeListener(onPos);
+  }, [granted]);
+
   useEffect(() => {
     let alive = true;
-    const onPos = (p: GeolocationPosition) => alive && setMe(p);
-    (async () => {
+    void (async () => {
       const ok = (await hasLocation()) || (await askLocation());
-      if (!alive) return;
-      setGranted(ok);
-      if (ok) {
-        LocationManager.setMinDisplacement(0);
-        LocationManager.addListener(onPos);
-      }
+      if (alive) setGranted(ok);
     })();
     return () => {
       alive = false;
-      LocationManager.removeListener(onPos);
     };
   }, []);
 
@@ -155,7 +157,6 @@ export function MapScreen({ goTrip }: { goTrip: () => void }) {
               const ok = await askLocation();
               setGranted(ok);
               if (!ok) return;
-              LocationManager.addListener((p) => setMe(p));
             }
             setFollow(follow ? undefined : "heading");
           }}
