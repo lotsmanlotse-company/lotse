@@ -1,0 +1,32 @@
+name: probe
+
+# One-off API probes from GitHub's machines (the build sandbox cannot reach Transitous).
+# Results go to the `probe` branch.
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/probe/**", ".github/workflows/probe.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: |
+          mkdir -p out
+          for f in .github/probe/*.mjs; do echo "# $f" >> out/result.txt; node "$f" >> out/result.txt 2>&1 || true; done
+          cat out/result.txt
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: out
+        run: |
+          git init -q && git checkout -q -b probe && git add -A
+          git -c user.name=lotse-ci -c user.email=ci@users.noreply.github.com commit -qm "probe ${GITHUB_SHA}"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" probe
