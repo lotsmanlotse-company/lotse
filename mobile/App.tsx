@@ -27,7 +27,10 @@ async function openLink(url: string | null | undefined, setTab: (t: Tab) => void
     setTab("settings");
     const ok = await engine.testVoice();
     console.log(`[lotse] test-voice spoke=${ok}`, JSON.stringify(await engine.native.voiceInfo().catch(() => null)));
-  } else if (m[1] === "map") setTab("map");
+  } else if (m[1] === "map") {
+    setTab("map");
+    if (get("follow") === "1") engine.setFollowOnOpen(true);
+  }
   else if (m[1] === "settings") setTab("settings");
   else if (m[1] === "go") {
     setTab("trip");

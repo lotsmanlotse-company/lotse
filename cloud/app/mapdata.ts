@@ -95,13 +95,9 @@ export function layerSpecs(o: { dark?: boolean; font?: string; me?: boolean } = 
   const paper = o.dark ? "#111111" : "#ffffff";
   const layers: any[] = [
     { id: "lotse-lines-casing", type: "line", source: "lotse-lines", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": paper, "line-width": 9 } },
-    {
-      id: "lotse-lines",
-      type: "line",
-      source: "lotse-lines",
-      layout: { "line-cap": "round", "line-join": "round" },
-      paint: { "line-color": ["get", "color"], "line-width": 5, "line-dasharray": ["case", ["==", ["get", "cancelled"], 1], ["literal", [1, 1.5]], ["literal", [1, 0]]] },
-    },
+    // Dashes cannot depend on the data in MapLibre Native: cancelled legs get their own layer.
+    { id: "lotse-lines", type: "line", source: "lotse-lines", filter: ["!=", ["get", "cancelled"], 1], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": 5 } },
+    { id: "lotse-lines-cancelled", type: "line", source: "lotse-lines", filter: ["==", ["get", "cancelled"], 1], layout: { "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": 5, "line-dasharray": [1, 1.5] } },
     { id: "lotse-stops", type: "circle", source: "lotse-stops", paint: { "circle-radius": ["case", ["==", ["get", "end"], 1], 6, 3.5], "circle-color": paper, "circle-stroke-color": ["get", "color"], "circle-stroke-width": ["case", ["==", ["get", "end"], 1], 3, 2] } },
     {
       id: "lotse-stops-label",

@@ -1,6 +1,6 @@
 // «Поездка» tab: where to? → routes in style B → «Еду». With a trip running it shows the trip.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, Keyboard, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { LocationManager } from "@maplibre/maplibre-react-native";
 import { changesText, leaveTime, short } from "../../../cloud/src/format";
@@ -101,6 +101,10 @@ export function Home({ goMap }: { goMap: () => void }) {
   const e = useEngine();
   const t = useTheme();
   const [text, setText] = useState(e.search?.text ?? "");
+  // A search started elsewhere (the map, a link) shows its words in the box.
+  useEffect(() => {
+    if (e.search?.text) setText(e.search.text);
+  }, [e.search?.text]);
   if (e.trip) return <TripView goMap={goMap} />;
 
   const search = e.search;
@@ -233,9 +237,9 @@ function BestCard({ o, leave, now, onGo, onMap }: { o: MappedOption; leave?: str
       <View style={{ padding: 16, backgroundColor: t.bg }}>
         {first ? (
           <>
-            <View style={[bs.row, { flexWrap: "wrap" }]}>
+            <View style={bs.row}>
               <LineBadge mode={first.mode} line={first.line ?? ""} big />
-              <Text style={{ color: t.ink, fontSize: 17, fontWeight: "700", marginLeft: 10, flexShrink: 1 }} numberOfLines={1}>
+              <Text style={{ color: t.ink, fontSize: 17, fontWeight: "700", marginLeft: 10, flex: 1 }} numberOfLines={2}>
                 → {short(first.headsign ?? "")}
               </Text>
             </View>
@@ -260,13 +264,15 @@ function BestCard({ o, leave, now, onGo, onMap }: { o: MappedOption; leave?: str
           🏁 Приедете в {o.arrive} · {o.duration_min} мин
         </Text>
         {o.realtime_coverage === "schedule_only" && <Text style={{ color: t.none, fontSize: 14, marginTop: 4 }}>Данных в реальном времени нет — по расписанию</Text>}
-        <View style={[bs.row, { flexWrap: "wrap", marginTop: 8 }]}>
-          {legs.map((l, i) => (
-            <View key={i} style={{ marginRight: 6, marginTop: 6 }}>
-              <LineBadge mode={l.mode} line={l.line ?? ""} />
-            </View>
-          ))}
-        </View>
+        {legs.length > 1 && (
+          <View style={[bs.row, { flexWrap: "wrap", marginTop: 8 }]}>
+            {legs.map((l, i) => (
+              <View key={i} style={{ marginRight: 6, marginTop: 6 }}>
+                <LineBadge mode={l.mode} line={l.line ?? ""} />
+              </View>
+            ))}
+          </View>
+        )}
         <View style={[bs.row, { marginTop: 16 }]}>
           <Button title="Еду" onPress={onGo} style={{ flex: 1, marginRight: 10 }} />
           <Button title="На карте" kind="plain" onPress={onMap} />

@@ -99,7 +99,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -camera-back none
           script: bash mobile/scripts/emulator-check.sh out/lotse-x86_64.apk ci-results
       - name: Publish results to the mobile-ci branch
         if: always()

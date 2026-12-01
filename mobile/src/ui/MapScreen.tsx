@@ -38,6 +38,13 @@ export function MapScreen({ goTrip }: { goTrip: () => void }) {
   const fitted = useRef<string>("");
 
   useEffect(() => {
+    if (e.followOnOpen && granted) {
+      setFollow("heading");
+      engine.setFollowOnOpen(false);
+    }
+  }, [e.followOnOpen, granted]);
+
+  useEffect(() => {
     let alive = true;
     const onPos = (p: GeolocationPosition) => alive && setMe(p);
     (async () => {

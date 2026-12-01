@@ -20,17 +20,21 @@ adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null
 shot 1-start 20
 link "lotse://go?from=Leipzig%20Hbf&to=Connewitz%20Kreuz"
 shot 2-routes 20
+link "lotse://settings"
+shot 2b-settings-before-map 6
 link "lotse://map"
 shot 3-map 25
 fix 51.3402 12.3740; sleep 2; fix 51.3407 12.3750
 shot 3b-map-moved 6
+link "lotse://map?follow=1"
+shot 3c-map-follow 12
 link "lotse://go?from=Leipzig%20Hbf&to=Connewitz%20Kreuz&start=1"
 shot 4-trip 20
+shot 4c-trip-30s-later 30
 adb shell dumpsys activity services $PKG > "$OUT/services.txt"
 adb shell dumpsys notification --noredact > "$OUT/notifications-all.txt"
 grep -n -A12 "pkg=$PKG" "$OUT/notifications-all.txt" > "$OUT/notifications.txt" || true
 rm -f "$OUT/notifications-all.txt"
-adb exec-out screencap -p > "$OUT/4b-trip-scrolled.png"
 link "lotse://map"
 shot 5-map-trip 20
 link "lotse://test-voice"

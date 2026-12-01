@@ -358,6 +358,14 @@ export class Engine {
     this.changed();
   }
 
+  /** The map opens following you (a link asked for it). */
+  followOnOpen = false;
+
+  setFollowOnOpen(v: boolean) {
+    this.followOnOpen = v;
+    this.changed();
+  }
+
   setPreview(it: MotisItinerary | undefined) {
     this.preview = it;
     this.changed();
