@@ -142,7 +142,7 @@ export function lotseStyle(dark = false, opts: { tiles?: string } = {}) {
     "source-layer": "poi",
     minzoom,
     filter: ["all", isPlace, extra],
-    paint: { "circle-color": groupColor, "circle-radius": ["interpolate", ["linear"], ["zoom"], 14, 2.5, 17, 5], "circle-stroke-color": c.halo, "circle-stroke-width": 1.2 },
+    paint: { "circle-color": groupColor, "circle-opacity": 0.85, "circle-radius": ["interpolate", ["linear"], ["zoom"], 14, 2.5, 16, 3.5, 18, 5], "circle-stroke-color": c.halo, "circle-stroke-width": 1 },
   });
   const placeNames = (id: string, minzoom: number, extra: unknown) => ({
     id,
@@ -301,8 +301,18 @@ export function lotseStyle(dark = false, opts: { tiles?: string } = {}) {
         layout: { "icon-image": ["concat", "road_", ["get", "ref_length"]], "icon-rotation-alignment": "viewport", "symbol-placement": ["step", ["zoom"], "point", 11, "line"], "symbol-spacing": 250, "text-field": ["to-string", ["get", "ref"]], "text-font": ["Noto Sans Regular"], "text-rotation-alignment": "viewport", "text-size": 10 },
       },
       // Places to go: a coloured dot from street level (the better-known first), the name when you zoom in.
+      // Every place, invisible, so the app can read what is around (instant search results).
+      {
+        id: "place-query",
+        type: "circle",
+        source: SRC,
+        "source-layer": "poi",
+        minzoom: 14,
+        filter: isPlace,
+        paint: { "circle-radius": 1, "circle-opacity": 0, "circle-stroke-opacity": 0 },
+      },
       placeDots("place-dot-top", 14, ["<=", ["get", "rank"], 15]),
-      placeDots("place-dot", 15.5, true),
+      placeDots("place-dot", 16.5, true),
       placeNames("place-name-top", 15, ["<=", ["get", "rank"], 15]),
       placeNames("place-name", 16.5, true),
       {

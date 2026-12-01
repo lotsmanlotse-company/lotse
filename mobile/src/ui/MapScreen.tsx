@@ -30,7 +30,7 @@ interface Picked {
   spot?: Place;
 }
 
-const BASE_PLACE_LAYERS = ["place-dot-top", "place-dot", "place-name-top", "place-name"];
+const BASE_PLACE_LAYERS = ["place-dot-top", "place-dot", "place-name-top", "place-name", "place-query"];
 
 export function MapScreen({ goTrip }: { goTrip: () => void }) {
   const e = useEngine();
@@ -153,7 +153,7 @@ export function MapScreen({ goTrip }: { goTrip: () => void }) {
   /** The base map's place dots on screen right now (street zoom), for instant results. */
   const dotsOnScreen = async (): Promise<TileFeature[]> => {
     try {
-      const feats = (await mapRef.current?.queryRenderedFeatures({ layers: ["place-dot-top", "place-dot"] })) ?? [];
+      const feats = (await mapRef.current?.queryRenderedFeatures({ layers: ["place-query"] })) ?? [];
       return feats.flatMap((f) => {
         const g = f.geometry as GeoJSON.Point | undefined;
         const p = (f.properties ?? {}) as Record<string, any>;
@@ -177,7 +177,12 @@ export function MapScreen({ goTrip }: { goTrip: () => void }) {
       cam.current?.easeTo({ center: [at.lon, at.lat], zoom: 16, duration: 500 });
       await new Promise((r) => setTimeout(r, 1300));
     }
-    const quick = fromTiles(await dotsOnScreen(), cat, at, engine.settings.walkKmh);
+    // The tiles of a new view may still be loading: look again a couple of times before giving up.
+    let quick = fromTiles(await dotsOnScreen(), cat, at, engine.settings.walkKmh);
+    for (let k = 0; k < 3 && !quick.length; k++) {
+      await new Promise((r) => setTimeout(r, 800));
+      quick = fromTiles(await dotsOnScreen(), cat, at, engine.settings.walkKmh);
+    }
     void engine.findPlaces(key, at, aroundMe, quick);
   };
 
