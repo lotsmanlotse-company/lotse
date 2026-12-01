@@ -12,8 +12,8 @@ import { CATEGORIES, categoryOfMode, CATEGORY_ORDER, describeFilter, isCategory,
 import { changesText, formatBoard, formatDepartures, formatLifts, formatRoute, icon, leaveLine, status } from "./format.js";
 import { formatStats, inActiveHours, plural, MAX_TRACKED, nextSample, obsFromStopTimes, SAMPLE_EVERY_MS, toCsv, type Obs, type ObsStore, type TrackedStop } from "./obs.js";
 import { describePatrol, dueRun, nextFire, parsePatrol, type Patrol, type PatrolEnd } from "./patrol.js";
-import { esc, type Keyboard, type TgUpdate } from "./telegram.js";
-import { activeLegs, applyTrip, createWatch, DEFAULT_ALIGHT_LEAD, describeWatch, evaluate, isOver, nextCheck, type Alert, type Watch } from "./watch.js";
+import { esc, type Keyboard, type TgMessage, type TgUpdate } from "./telegram.js";
+import { activeLegs, applyTrip, backOnPlan, createWatch, DEFAULT_ALIGHT_LEAD, describeWatch, evaluate, evaluateLocation, forgetPosition, isOver, nextCheck, updatePosition, type Alert, type Watch } from "./watch.js";
 
 export interface Store {
   get<T>(key: string): Promise<T | undefined>;
@@ -107,7 +107,8 @@ const short = (s: string) => s.replace(/^Leipzig,\s*/i, "").replace(/\s*\((Tram\
 // ---------- entry points ----------
 
 export async function handleUpdate(u: TgUpdate, d: Deps): Promise<void> {
-  const chatId = u.message?.chat.id ?? u.callback_query?.message?.chat.id;
+  const msg = u.message ?? u.edited_message;
+  const chatId = msg?.chat.id ?? u.callback_query?.message?.chat.id;
   if (chatId === undefined) return;
 
   // Personal bot: the first /start claims it; everyone else is ignored.
@@ -120,7 +121,8 @@ export async function handleUpdate(u: TgUpdate, d: Deps): Promise<void> {
 
   try {
     if (u.callback_query) return await onCallback(u.callback_query.id, u.callback_query.data ?? "", chatId, d, u.callback_query.message?.message_id);
-    if (u.message?.location) return await onLocation(u.message.location.latitude, u.message.location.longitude, chatId, d);
+    if (msg?.location) return await onLocation(msg.location, chatId, d, !!u.edited_message);
+    if (u.edited_message) return; // an edited text is not a new command
     const text = u.message?.text;
     if (!text) return;
     await onIntent(parseIntent(text), chatId, d);
@@ -521,8 +523,67 @@ function clockLabel(at: number, now: number): string {
   return `${new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Berlin", weekday: "short", day: "2-digit", month: "2-digit" }).format(new Date(at))} в ${t}`;
 }
 
-async function onLocation(lat: number, lon: number, chatId: number, d: Deps): Promise<void> {
-  await d.store.put("lastLocation", { lat, lon, at: d.now() } satisfies LastLocation);
+type TgLocation = NonNullable<TgMessage["location"]>;
+
+/** Watches that are running right now (from 45 min before leaving until the end). */
+async function runningWatches(d: Deps, now: number): Promise<[string, Watch][]> {
+  return [...(await d.store.list<Watch>("watch:"))].filter(([, w]) => !w.finished && !isOver(w, now) && now >= new Date(w.start).getTime() - 45 * 60_000);
+}
+
+/**
+ * A location from Telegram. A one-off point → "route from here". A live location (shared for
+ * 15 min / 1 h / 8 h) arrives first as a message and then as edits; during a watched trip it
+ * drives the get-off reminder and spots a missed vehicle or stop. Points are kept only inside
+ * the running watch and dropped when the trip ends or sharing stops.
+ */
+async function onLocation(loc: TgLocation, chatId: number, d: Deps, edited: boolean): Promise<void> {
+  const now = d.now();
+  const { latitude: lat, longitude: lon } = loc;
+  const live = loc.live_period !== undefined;
+
+  if (edited && !live) {
+    // Sharing stopped: forget the points and go on by the timetable.
+    await d.store.delete("lastLocation");
+    for (const [key, w] of await runningWatches(d, now)) {
+      if (!w.live) continue;
+      forgetPosition(w);
+      await d.store.put(key, w);
+      await d.tg.send(chatId, "📍 Геопозиция больше не транслируется — координаты стёр. Дальше веду вас по расписанию и живым данным транспорта.");
+    }
+    return;
+  }
+
+  if (live) {
+    await d.store.put("lastLocation", { lat, lon, at: now } satisfies LastLocation);
+    const running = await runningWatches(d, now);
+    for (const [key, w] of running) {
+      updatePosition(w, { lat, lon, at: now, acc: loc.horizontal_accuracy });
+      if (!w.live) {
+        w.live = true;
+        await d.tg.send(
+          chatId,
+          [
+            "📍 <b>Вижу, где вы.</b>",
+            "Теперь подскажу выходить по тому, где вы на самом деле, и замечу, если вы не сели или проехали остановку.",
+            "<i>Координаты нигде не сохраняю — стираю, как только поездка закончится или вы выключите трансляцию.</i>",
+          ].join("\n"),
+        );
+      }
+      await sendAlerts(d, w, evaluateLocation(w, now));
+      await d.store.put(key, w);
+    }
+    if (running.length || edited) return;
+    // Live location without a trip: offer to plan one from here.
+    const ps = Object.values(await places(d));
+    await d.tg.send(
+      chatId,
+      "📍 Вижу трансляцию геопозиции. Сейчас я ни за чем не слежу.\nНапишите, куда едем, и нажмите «👁 Следить» — тогда буду вести вас по геопозиции.",
+      ps.length ? [ps.slice(0, 6).map((p) => ({ text: p.key, callback_data: `gt:${p.key}` }))] : undefined,
+    );
+    return;
+  }
+
+  await d.store.put("lastLocation", { lat, lon, at: now } satisfies LastLocation);
   const pending = await d.store.get<Pending>("pending");
   if (pending && d.now() - pending.at < 10 * 60_000) {
     await d.store.delete("pending");
@@ -582,10 +643,28 @@ async function onCallback(cbId: string, data: string, chatId: number, d: Deps, m
       await d.tg.answer(cbId, "План Б устарел — нажмите «Другие варианты».");
       return;
     }
+    const old = arg ? await d.store.get<Watch>(`watch:${arg}`) : undefined;
     if (arg) await d.store.delete(`watch:${arg}`);
     const w = await startWatch(d, it, chatId, plan.title, plan.toPlace);
+    if (w && old?.live) {
+      // Live location carries over to Plan B.
+      Object.assign(w, { live: true, pos: old.pos, prevPos: old.prevPos });
+      await d.store.put(`watch:${w.id}`, w);
+    }
     await d.tg.answer(cbId, "Слежу за Планом Б 👁");
     if (w) await d.tg.send(chatId, `👁 <b>Слежу за Планом Б</b> · ${describeWatch(w)}\nСтарый маршрут больше не отслеживаю. ${"Напишу, когда пора выходить на пересадку и если что-то изменится."}`, [[{ text: "✖️ Не следить", callback_data: `unw:${w.id}` }]]);
+    return;
+  }
+  if (kind === "ok") {
+    const w = await d.store.get<Watch>(`watch:${id}`);
+    if (!w) {
+      await d.tg.answer(cbId, "Поездка уже закончилась.");
+      return;
+    }
+    backOnPlan(w, d.now());
+    await d.store.put(`watch:${id}`, w);
+    await d.tg.answer(cbId, "Понял, веду дальше 👍");
+    await d.tg.send(chatId, `👍 Хорошо, значит я ошибся. Веду дальше по плану: ${describeWatch(w)}`);
     return;
   }
   if (kind === "unw") {
@@ -647,6 +726,7 @@ async function tickWatches(d: Deps, now: number): Promise<number> {
   for (const [key, w] of watches) {
     if (isOver(w, now)) {
       await d.store.delete(key);
+      if (w.live) await d.store.delete("lastLocation");
       await d.store.put(`trip:${w.id}`, { title: w.title, start: w.start, end: w.end, lines: w.legs.map((l) => l.line) } satisfies TripLog);
       await d.tg.send(w.chatId, `🏁 Поездка «${esc(w.title)}» закончилась. Как прошло?`, [
         [
@@ -681,20 +761,26 @@ async function tickWatches(d: Deps, now: number): Promise<number> {
         }
       }
       if (rows.length) await d.obs.upsert(rows);
-      for (const a of evaluate(w, now)) {
-        if (a.planB) {
-          const b = await planB(d, w, a.planB);
-          await d.tg.send(w.chatId, `${a.html}\n${b.html}`, b.kb);
-          continue;
-        }
-        const kb: Keyboard | undefined = a.altFromLeg !== undefined ? [[{ text: "🔁 Другие варианты", callback_data: `alt:${w.id}:${a.altFromLeg}` }]] : undefined;
-        await d.tg.send(w.chatId, a.html, kb);
-      }
+      await sendAlerts(d, w, [...evaluate(w, now), ...evaluateLocation(w, now)]);
       await d.store.put(key, w);
     }
     next = Math.min(next, nextCheck(w, now) ?? Infinity);
   }
   return next;
+}
+
+/** Sends alerts; a cancelled vehicle, a missed change or a GPS guess comes with a ready Plan B. */
+async function sendAlerts(d: Deps, w: Watch, alerts: Alert[]): Promise<void> {
+  for (const a of alerts) {
+    const ok: Keyboard = a.guess ? [[{ text: "✅ Я еду, всё в порядке", callback_data: `ok:${w.id}` }]] : [];
+    if (a.planB) {
+      const b = await planB(d, w, a.planB);
+      await d.tg.send(w.chatId, `${a.html}\n${b.html}`, [...b.kb, ...ok]);
+      continue;
+    }
+    const kb: Keyboard = [...(a.altFromLeg !== undefined ? [[{ text: "🔁 Другие варианты", callback_data: `alt:${w.id}:${a.altFromLeg}` }]] : []), ...ok];
+    await d.tg.send(w.chatId, a.html, kb.length ? kb : undefined);
+  }
 }
 
 /** Finds a plan B for a cancelled vehicle or a missed change and words it as a clear next step. */

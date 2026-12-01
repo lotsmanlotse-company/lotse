@@ -7,7 +7,7 @@ import { Transitous, type MotisItinerary, type MotisPlanResponse } from "../../c
 import { handleUpdate, tick, type Deps, type Store } from "../src/bot.js";
 import { parseIntent } from "../src/commands.js";
 import { formatRoute, when } from "../src/format.js";
-import { createWatch, evaluate, applyTrip, nextCheck, type Watch } from "../src/watch.js";
+import { createWatch, evaluate, applyTrip, nextCheck, updatePosition, evaluateLocation, backOnPlan, forgetPosition, type Watch } from "../src/watch.js";
 import { mapItinerary } from "../../core/src/transitous.js";
 import type { Keyboard } from "../src/telegram.js";
 import type { Obs, ObsStore } from "../src/obs.js";
@@ -582,4 +582,151 @@ test("/exit changes how early the bot says «выходить»", async () => {
   const w = [...(await h.d.store.list<Watch>("watch:")).values()][0];
   assert.equal(w.alightLeadMin, 5);
   assert.deepEqual(parseIntent("выходить за 4 мин"), { kind: "alightLead", minutes: 4 });
+});
+
+// ---------- live location ----------
+
+/** A point a fraction f of the way from a to b (straight line is fine at city scale). */
+const along = (a: { lat: number; lon: number }, b: { lat: number; lon: number }, f: number) => ({ lat: a.lat + (b.lat - a.lat) * f, lon: a.lon + (b.lon - a.lon) * f });
+const T = (iso: string) => new Date(iso).getTime();
+
+test("live location: get-off reminder by distance, not boarded, rode past the stop", () => {
+  const itin = planWithTrips().itineraries[0];
+  const w = createWatch(itin, 1, "w1", "дом → Messe", "x");
+  w.leaveSent = true;
+  const tram1 = w.legs[1];
+  const from = { lat: tram1.fromLat!, lon: tram1.fromLon! };
+  const hbf = { lat: tram1.toLat!, lon: tram1.toLon! };
+  assert.ok(hbf.lat > 51.34 && hbf.lon > 12.38, "leg keeps stop coordinates");
+
+  // Tram 1, 21:38 → 22:03 Berlin. At 21:52 the timetable says 11 min left — too early by time,
+  // but the phone is already ~800 m from Hauptbahnhof and getting closer → remind now.
+  updatePosition(w, { ...along(from, hbf, 0.84), at: T("2026-11-30T20:51:00Z") });
+  updatePosition(w, { ...along(from, hbf, 0.87), at: T("2026-11-30T20:52:00Z") });
+  let a = evaluateLocation(w, T("2026-11-30T20:52:10Z"));
+  assert.equal(a.length, 1);
+  assert.match(a[0].html, /^🔔 <b>Через \d мин выходить: Hauptbahnhof<\/b>/);
+  assert.match(a[0].html, /До неё около (8|7|9)\d0 м\./);
+  assert.match(a[0].html, /Дальше пересадка: 🚋 <b>16<\/b>/);
+  // Only once — the timetable reminder later stays quiet too.
+  assert.equal(evaluateLocation(w, T("2026-11-30T20:53:00Z")).length, 0);
+  assert.equal(evaluate(w, T("2026-11-30T21:00:00Z")).filter((x) => x.html.startsWith("🔔")).length, 0);
+
+  // Fresh GPS far from the stop holds back the timetable reminder for tram 16 (22:17 → 22:36).
+  const t16 = w.legs[2];
+  const mess = { lat: t16.toLat!, lon: t16.toLon! };
+  const hbf16 = { lat: t16.fromLat!, lon: t16.fromLon! };
+  updatePosition(w, { ...along(hbf16, mess, 0.3), at: T("2026-11-30T21:32:30Z") });
+  assert.equal(evaluate(w, T("2026-11-30T21:33:00Z")).filter((x) => x.html.startsWith("🔔")).length, 0);
+
+  // Rode past Messegelände: after 22:37, 1+ km beyond and moving away fast.
+  const beyond = (f: number) => along(hbf16, mess, f);
+  updatePosition(w, { ...beyond(1.12), at: T("2026-11-30T21:37:30Z") });
+  updatePosition(w, { ...beyond(1.17), at: T("2026-11-30T21:38:30Z") });
+  a = evaluateLocation(w, T("2026-11-30T21:38:40Z"));
+  assert.equal(a.length, 1);
+  assert.match(a[0].html, /^⚠️ <b>Похоже, вы проехали свою остановку: Messegelände<\/b>/);
+  assert.equal(a[0].guess, true);
+  assert.match(a[0].planB!.fromStopId, /^51\.\d+,12\.\d+$/);
+  assert.equal(w.offPlan, true);
+  assert.equal(evaluate(w, T("2026-11-30T21:39:00Z")).length, 0, "old plan pauses while off plan");
+});
+
+test("live location: still at the stop after the bus left → «не сели», «всё в порядке» resumes", () => {
+  const itin = planWithTrips().itineraries[0];
+  const w = createWatch(itin, 1, "w1", "дом → Messe", "x");
+  w.leaveSent = true;
+  const stop = { lat: w.legs[0].fromLat!, lon: w.legs[0].fromLon! };
+  // Bus 65 leaves 21:22. The phone stands at Wasserturmweg.
+  updatePosition(w, { ...stop, at: T("2026-11-30T20:20:00Z"), acc: 20 });
+  assert.equal(evaluateLocation(w, T("2026-11-30T20:23:00Z")).length, 0, "2 min grace without a fresh point");
+  const a = evaluateLocation(w, T("2026-11-30T20:25:30Z"));
+  assert.equal(a.length, 1);
+  assert.match(a[0].html, /^🤔 <b>Похоже, вы не сели: автобус 65<\/b>/i);
+  assert.match(a[0].html, /Ничего страшного/);
+  assert.equal(a[0].planB?.legIdx, 0);
+  // A bad fix (accuracy 400 m) is ignored.
+  const w2 = createWatch(itin, 1, "w2", "x", "x");
+  updatePosition(w2, { ...stop, at: T("2026-11-30T20:25:00Z"), acc: 400 });
+  assert.equal(evaluateLocation(w2, T("2026-11-30T20:25:30Z")).length, 0);
+  // «✅ Я еду» → back on the plan, the get-off reminder works again.
+  backOnPlan(w, T("2026-11-30T20:26:00Z"));
+  assert.equal(w.offPlan, false);
+  forgetPosition(w);
+  assert.equal(evaluate(w, T("2026-11-30T20:24:00Z")).filter((x) => x.html.startsWith("🔔")).length, 1);
+});
+
+const liveLoc = (chat: number, lat: number, lon: number, opts: { edited?: boolean; live?: boolean } = {}) => {
+  const m = { message_id: 7, date: 0, chat: { id: chat, type: "private" }, location: { latitude: lat, longitude: lon, ...(opts.live === false ? {} : { live_period: 3600 }), horizontal_accuracy: 15 } };
+  return opts.edited ? { update_id: 9, edited_message: m } : { update_id: 9, message: m };
+};
+
+test("bot: live location during a watch — note, «не сели» with Plan B, «всё в порядке», stop sharing", async () => {
+  const h = harness(T("2026-11-30T19:00:00Z"));
+  await handleUpdate(msg(42, "/start"), h.d);
+  await handleUpdate(msg(42, "51.3017,12.3048 → Leipzig Hbf"), h.d);
+  await handleUpdate(cb(42, "w:id2:0"), h.d);
+  const wid = [...(await h.d.store.list<Watch>("watch:")).values()][0].id;
+
+  // Live location starts while the trip runs.
+  h.setNow(T("2026-11-30T20:15:00Z"));
+  await handleUpdate(liveLoc(42, 51.3017, 12.3048), h.d);
+  assert.match(h.sent.at(-1)!.html, /📍 <b>Вижу, где вы\.<\/b>/);
+  assert.match(h.sent.at(-1)!.html, /Координаты нигде не сохраняю/);
+  const n = h.sent.length;
+  // Later points arrive as edits; walking to the stop says nothing.
+  h.setNow(T("2026-11-30T20:20:00Z"));
+  await handleUpdate(liveLoc(42, 51.30122, 12.31385, { edited: true }), h.d);
+  assert.equal(h.sent.length, n);
+
+  // Still at the stop 3 minutes after the bus left.
+  h.setNow(T("2026-11-30T20:25:00Z"));
+  await handleUpdate(liveLoc(42, 51.30123, 12.31388, { edited: true }), h.d);
+  const alert = h.sent.at(-1)!;
+  assert.match(alert.html, /🤔 <b>Похоже, вы не сели/);
+  assert.match(alert.html, /👉 <b>План Б:<\/b>/);
+  const buttons = alert.kb!.flat().map((b) => b.callback_data);
+  assert.ok(buttons.some((x) => x.startsWith("sw:")));
+  assert.ok(buttons.includes(`ok:${wid}`));
+  assert.ok(h.urls.some((u) => u.includes("/api/v6/plan") && u.includes("fromPlace=51.30123%2C12.31388")), "Plan B starts where you are");
+
+  // Wrong guess → resume.
+  await handleUpdate(cb(42, `ok:${wid}`), h.d);
+  assert.match(h.sent.at(-1)!.html, /значит я ошибся/);
+  assert.equal((await h.d.store.get<Watch>(`watch:${wid}`))!.offPlan, false);
+
+  // An edited text is not a command.
+  const before = h.sent.length;
+  await handleUpdate({ update_id: 10, edited_message: { message_id: 3, date: 0, chat: { id: 42, type: "private" }, text: "/stats" } }, h.d);
+  assert.equal(h.sent.length, before);
+
+  // Sharing stopped → coordinates wiped.
+  await handleUpdate(liveLoc(42, 51.30123, 12.31388, { edited: true, live: false }), h.d);
+  assert.match(h.sent.at(-1)!.html, /координаты стёр/);
+  const w = (await h.d.store.get<Watch>(`watch:${wid}`))!;
+  assert.equal(w.pos, undefined);
+  assert.equal(await h.d.store.get("lastLocation"), undefined);
+});
+
+test("bot: live location with no trip offers to plan one", async () => {
+  const h = harness(T("2026-11-30T19:00:00Z"));
+  await handleUpdate(msg(42, "/start"), h.d);
+  await handleUpdate(liveLoc(42, 51.3017, 12.3048), h.d);
+  assert.match(h.sent.at(-1)!.html, /Вижу трансляцию геопозиции\. Сейчас я ни за чем не слежу/);
+  const n = h.sent.length;
+  await handleUpdate(liveLoc(42, 51.3018, 12.3049, { edited: true }), h.d);
+  assert.equal(h.sent.length, n, "edits stay silent");
+});
+
+test("live location: riding on after a change is not «проехали»", () => {
+  const w = createWatch(planWithTrips().itineraries[0], 1, "w1", "x", "x");
+  w.leaveSent = true;
+  const t1 = w.legs[1];
+  const a = { lat: t1.fromLat!, lon: t1.fromLon! };
+  const b = { lat: t1.toLat!, lon: t1.toLon! };
+  // On tram 1 (left Schönauer 21:38), moving fast away from where bus 65 ended.
+  updatePosition(w, { ...along(a, b, 0.1), at: T("2026-11-30T20:40:00Z") });
+  updatePosition(w, { ...along(a, b, 0.15), at: T("2026-11-30T20:41:00Z") });
+  assert.deepEqual(evaluateLocation(w, T("2026-11-30T20:41:10Z")), []);
+  assert.equal(w.offPlan, undefined);
 });

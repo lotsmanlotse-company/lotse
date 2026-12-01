@@ -14,7 +14,8 @@ export interface TgMessage {
   from?: TgUser;
   text?: string;
   date: number;
-  location?: { latitude: number; longitude: number };
+  location?: { latitude: number; longitude: number; live_period?: number; horizontal_accuracy?: number; heading?: number };
+  edit_date?: number;
 }
 export interface TgCallback {
   id: string;
@@ -25,6 +26,8 @@ export interface TgCallback {
 export interface TgUpdate {
   update_id: number;
   message?: TgMessage;
+  /** Live location updates arrive as edits of the original location message. */
+  edited_message?: TgMessage;
   callback_query?: TgCallback;
 }
 

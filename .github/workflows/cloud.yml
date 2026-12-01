@@ -116,7 +116,7 @@ jobs:
           # A brand-new workers.dev name can take a few minutes to resolve for Telegram.
           for i in $(seq 1 12); do
             res=$(curl -s "$api/setWebhook" --data-urlencode "url=$URL/telegram" --data-urlencode "secret_token=$HOOK" \
-              --data-urlencode 'allowed_updates=["message","callback_query"]')
+              --data-urlencode 'allowed_updates=["message","edited_message","callback_query"]')
             echo "$res" | python3 -c 'import sys,json; r=json.load(sys.stdin); print("setWebhook:", r.get("ok"), r.get("description",""))'
             echo "$res" | grep -q '"ok":true' && break
             sleep 30

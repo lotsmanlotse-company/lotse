@@ -5,6 +5,7 @@ import type { MotisItinerary, MotisLeg, MotisPlace } from "../../core/src/transi
 import { lineName } from "../../core/src/transitous.js";
 import { clock } from "../../core/src/time.js";
 import { esc } from "./telegram.js";
+import { distanceM } from "../../core/src/places.js";
 import { icon, short } from "./format.js";
 
 export interface WatchLeg {
@@ -26,8 +27,22 @@ export interface WatchLeg {
   notifiedTrack?: string;
   notifiedCancel: boolean;
   /** Stops the vehicle passes after boarding, before the stop where you get off (live times). */
-  between?: { name: string; time: string }[];
+  between?: { name: string; time: string; lat?: number; lon?: number }[];
   alightNotified?: boolean;
+  fromLat?: number;
+  fromLon?: number;
+  toLat?: number;
+  toLon?: number;
+  notBoarded?: boolean;
+  missedStop?: boolean;
+}
+
+/** One live-location sample. Kept only inside an active watch and dropped with it. */
+export interface Pos {
+  lat: number;
+  lon: number;
+  at: number;
+  acc?: number;
 }
 
 export interface Watch {
@@ -47,9 +62,18 @@ export interface Watch {
   alightLeadMin?: number;
   /** Walking minutes after the last vehicle to the destination. */
   walkAfter?: number;
+  /** Latest live position and the one before it (for speed and direction). */
+  pos?: Pos;
+  prevPos?: Pos;
+  /** Live location is on for this trip (the "I can see you" note was sent). */
+  live?: boolean;
+  /** GPS says you left the plan (did not board / rode past): old-plan alerts pause until Plan B or "всё в порядке". */
+  offPlan?: boolean;
 }
 
 export interface Alert {
+  /** Location-based guess: offer "✅ Я еду, всё в порядке" in case it is wrong. */
+  guess?: boolean;
   html: string;
   /** Offer a "find alternative" button starting at this leg. */
   altFromLeg?: number;
@@ -98,7 +122,11 @@ export function createWatch(it: MotisItinerary, chatId: number, id: string, titl
       notifiedDep: l.startTime,
       notifiedTrack: l.from.track,
       notifiedCancel: false,
-      between: (l.intermediateStops ?? []).map((p) => ({ name: p.name, time: stopTime(p) ?? "" })).filter((x) => x.time),
+      between: (l.intermediateStops ?? []).map((p) => ({ name: p.name, time: stopTime(p) ?? "", lat: p.lat, lon: p.lon })).filter((x) => x.time),
+      fromLat: l.from.lat,
+      fromLon: l.from.lon,
+      toLat: l.to.lat,
+      toLon: l.to.lon,
     });
   }
   return {
@@ -155,7 +183,7 @@ export function applyTrip(w: Watch, legIdx: number, trip: MotisItinerary): void 
   const all = [t.from, ...(t.intermediateStops ?? []), t.to];
   const bi = board ? all.indexOf(board) : -1;
   const ai = alight ? all.indexOf(alight) : -1;
-  if (bi >= 0 && ai > bi) leg.between = all.slice(bi + 1, ai).map((p) => ({ name: p.name, time: stopTime(p) ?? "" })).filter((x) => x.time);
+  if (bi >= 0 && ai > bi) leg.between = all.slice(bi + 1, ai).map((p) => ({ name: p.name, time: stopTime(p) ?? "", lat: p.lat, lon: p.lon })).filter((x) => x.time);
 }
 
 const mins = (a: string, b: string) => Math.round((new Date(b).getTime() - new Date(a).getTime()) / MIN);
@@ -219,6 +247,7 @@ const CALM = "Я слежу дальше и напишу, если что-то �
  *  what it means for this trip and what to do — calmly, so nobody has to guess. */
 export function evaluate(w: Watch, now: number): Alert[] {
   const out: Alert[] = [];
+  if (w.offPlan) return out;
   const walk0 = w.walkBefore[0] ?? 0;
   const leaveAtOf = (dep: string) => new Date(new Date(dep).getTime() - (walk0 + 2) * MIN).toISOString();
 
@@ -311,34 +340,16 @@ export function evaluate(w: Watch, now: number): Alert[] {
   }
 
   // "Скоро выходить": a few minutes before the vehicle reaches the stop where you get off.
-  // No GPS needed — we follow your vehicle's live position in the timetable.
+  // Without GPS we follow your vehicle's live position in the timetable.
   const lead = w.alightLeadMin ?? DEFAULT_ALIGHT_LEAD;
   w.legs.forEach((l, i) => {
     if (l.cancelled || l.alightNotified) return;
     const dep = new Date(l.dep).getTime();
     const arr = new Date(l.arr).getTime();
     if (now < dep || now >= arr + MIN || now < arr - lead * MIN) return;
+    if (gpsSaysFar(w, l, now, lead)) return; // live location knows better: the stop is still far
     l.alightNotified = true;
-    const left = Math.max(0, Math.round((arr - now) / MIN));
-    const stopsLeft = (l.between ?? []).filter((x) => new Date(x.time).getTime() > now).length + 1;
-    const where = esc(shortName(l.toName));
-    const last = i === w.legs.length - 1;
-    const head = left <= 1 ? `🔔 <b>Выходите на этой остановке: ${where}</b>` : `🔔 <b>Через ${left} мин выходить: ${where}</b>`;
-    const lines = [head];
-    if (left > 1) lines.push(stopsLeft === 1 ? "Следующая остановка — ваша." : `Осталось остановок: ${stopsLeft}.`);
-    if (!last) {
-      const next = w.legs[i + 1];
-      const walk = w.walkBefore[i + 1] ?? 0;
-      const slack = mins(l.arr, next.dep) - walk;
-      lines.push(
-        `Дальше пересадка: ${legTitle(next)} в <b>${esc(clock(next.dep))}</b>${next.fromName !== l.toName ? ` с ${esc(shortName(next.fromName))}` : ""}${walk ? ` — идти ${walk} мин` : ""}, запас ${Math.max(slack, 0)} мин.`,
-      );
-      if (slack < 1) lines.push("👉 Выходите первым и сразу идите на пересадку.");
-    } else {
-      const walkEnd = w.walkAfter ?? 0;
-      lines.push(walkEnd ? `Дальше пешком ${walkEnd} мин — и вы на месте.` : "Это конечная точка поездки.");
-    }
-    out.push({ html: lines.join("\n") });
+    out.push({ html: alightMessage(w, i, now) });
   });
 
   // Time to leave: first departure − walk to the stop − 2 min.
@@ -361,6 +372,145 @@ export function evaluate(w: Watch, now: number): Alert[] {
     }
   }
   return out;
+}
+
+/** "🔔 Через 3 мин выходить: …" with stops left and what comes next. */
+function alightMessage(w: Watch, i: number, now: number, gps?: { distM: number; leftMin: number; stopsLeft?: number }): string {
+  const l = w.legs[i];
+  const arr = new Date(l.arr).getTime();
+  const left = gps ? gps.leftMin : Math.max(0, Math.round((arr - now) / MIN));
+  const stopsLeft = gps?.stopsLeft ?? (l.between ?? []).filter((x) => new Date(x.time).getTime() > now).length + 1;
+  const distM = gps?.distM;
+  const where = esc(shortName(l.toName));
+  const last = i === w.legs.length - 1;
+  const lines = [left <= 1 ? `🔔 <b>Выходите на этой остановке: ${where}</b>` : `🔔 <b>Через ${left} мин выходить: ${where}</b>`];
+  const near = distM !== undefined ? ` До неё около ${distM >= 1000 ? `${(distM / 1000).toFixed(1).replace(".", ",")} км` : `${Math.round(distM / 50) * 50} м`}.` : "";
+  if (left > 1) lines.push((stopsLeft === 1 ? "Следующая остановка — ваша." : `Осталось остановок: ${stopsLeft}.`) + near);
+  else if (near) lines.push(near.trim());
+  if (!last) {
+    const next = w.legs[i + 1];
+    const walk = w.walkBefore[i + 1] ?? 0;
+    const slack = mins(l.arr, next.dep) - walk;
+    lines.push(
+      `Дальше пересадка: ${legTitle(next)} в <b>${esc(clock(next.dep))}</b>${next.fromName !== l.toName ? ` с ${esc(shortName(next.fromName))}` : ""}${walk ? ` — идти ${walk} мин` : ""}, запас ${Math.max(slack, 0)} мин.`,
+    );
+    if (slack < 1) lines.push("👉 Выходите первым и сразу идите на пересадку.");
+  } else {
+    const walkEnd = w.walkAfter ?? 0;
+    lines.push(walkEnd ? `Дальше пешком ${walkEnd} мин — и вы на месте.` : "Это конечная точка поездки.");
+  }
+  return lines.join("\n");
+}
+
+// ---------- live location ----------
+
+/** Rough travel speed by mode, metres per minute — turns "3 minutes before" into a distance. */
+const M_PER_MIN: Record<string, number> = { TRAM: 330, BUS: 330, COACH: 900, SUBWAY: 550, SUBURBAN: 800, REGIONAL_RAIL: 1000, REGIONAL_FAST_RAIL: 1200, LONG_DISTANCE: 1500, HIGHSPEED_RAIL: 2000 };
+
+function gpsSaysFar(w: Watch, l: WatchLeg, now: number, lead: number): boolean {
+  const p = w.pos;
+  if (!p || now - p.at > 2 * MIN || (p.acc !== undefined && p.acc > 150) || l.toLat === undefined || l.toLon === undefined) return false;
+  return distanceM(p, { lat: l.toLat, lon: l.toLon }) > lead * (M_PER_MIN[l.mode] ?? 500) * 1.5;
+}
+
+export function updatePosition(w: Watch, p: Pos): void {
+  if (w.pos && p.at <= w.pos.at) return;
+  w.prevPos = w.pos;
+  w.pos = p;
+}
+
+function speedKmh(a: Pos | undefined, b: Pos | undefined): number | undefined {
+  if (!a || !b) return undefined;
+  const dt = (b.at - a.at) / 3_600_000;
+  if (dt < 5 / 3600) return undefined;
+  return distanceM(a, b) / 1000 / dt;
+}
+
+/** What the live position tells us: time to get off, did not board, rode past the stop. */
+export function evaluateLocation(w: Watch, now: number): Alert[] {
+  const p = w.pos;
+  if (!p || w.offPlan || now - p.at > 10 * MIN || (p.acc !== undefined && p.acc > 150)) return [];
+  // Telegram sends a new point only when you move, so a quiet phone means "standing still";
+  // the movement-based checks below still want a fresh point.
+  const fresh = now - p.at <= 3 * MIN;
+  const out: Alert[] = [];
+  const speed = speedKmh(w.prevPos, p);
+  const here = `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
+  const lead = w.alightLeadMin ?? DEFAULT_ALIGHT_LEAD;
+
+  w.legs.forEach((l, i) => {
+    if (l.cancelled) return;
+    const dep = new Date(l.dep).getTime();
+    const arr = new Date(l.arr).getTime();
+    const dFrom = l.fromLat !== undefined && l.fromLon !== undefined ? distanceM(p, { lat: l.fromLat, lon: l.fromLon }) : undefined;
+    const to = l.toLat !== undefined && l.toLon !== undefined ? { lat: l.toLat, lon: l.toLon } : undefined;
+    const dTo = to ? distanceM(p, to) : undefined;
+
+    // Still at the stop well after the vehicle left → probably not on board.
+    if (!w.offPlan && !l.notBoarded && now >= dep + 2 * MIN && now < arr && dFrom !== undefined && dFrom < 250 && (speed === undefined || speed < 8) && (fresh || now >= dep + 3 * MIN)) {
+      l.notBoarded = true;
+      l.alightNotified = true;
+      w.offPlan = true;
+      out.push({
+        guess: true,
+        html: [
+          `🤔 <b>Похоже, вы не сели: ${esc(vehicle(l, { lower: true }))}</b>`,
+          `Он ушёл в ${esc(clock(l.dep))}, а вы всё ещё у остановки ${esc(shortName(l.fromName))}.`,
+          "Ничего страшного — ищу, как доехать отсюда:",
+        ].join("\n"),
+        altFromLeg: i,
+        planB: { fromStopId: here, fromName: "📍 вы здесь", at: new Date(now).toISOString(), legIdx: i },
+      });
+      return;
+    }
+
+    // Close to the stop where you get off → time to get ready (whichever comes first: distance or time).
+    if (fresh && !w.offPlan && !l.alightNotified && now >= dep - MIN && now < arr + 2 * MIN && dTo !== undefined && to) {
+      const threshold = lead * (M_PER_MIN[l.mode] ?? 500);
+      const approaching = !w.prevPos || distanceM(w.prevPos, to) >= dTo;
+      if (dTo <= threshold && approaching && (dFrom === undefined || dFrom > 150)) {
+        l.alightNotified = true;
+        const speedM = M_PER_MIN[l.mode] ?? 500;
+        // Stops still ahead: those closer to your stop than you are (good enough for city lines).
+        const ahead = (l.between ?? []).filter((x) => x.lat !== undefined && x.lon !== undefined && distanceM({ lat: x.lat, lon: x.lon }, to) < dTo - 50);
+        const known = (l.between ?? []).every((x) => x.lat !== undefined);
+        out.push({ html: alightMessage(w, i, now, { distM: dTo, leftMin: Math.max(1, Math.round(dTo / speedM)), stopsLeft: known ? ahead.length + 1 : undefined }) });
+      }
+    }
+
+    // After the arrival time, moving fast and away from the stop → rode past it.
+    // Window: from a minute after arrival until the next vehicle leaves (then moving away is expected), max 10 min.
+    const next = w.legs[i + 1];
+    const windowEnd = Math.min(arr + 10 * MIN, next ? new Date(next.dep).getTime() : Infinity);
+    if (fresh && !w.offPlan && !l.missedStop && !l.notBoarded && now >= arr + MIN && now < windowEnd && dTo !== undefined && to && dTo > 700 && speed !== undefined && speed > 12 && w.prevPos && distanceM(w.prevPos, to) < dTo) {
+      l.missedStop = true;
+      w.offPlan = true;
+      out.push({
+        guess: true,
+        html: [
+          `⚠️ <b>Похоже, вы проехали свою остановку: ${esc(shortName(l.toName))}</b>`,
+          `Вы уже примерно в ${dTo >= 1000 ? `${(dTo / 1000).toFixed(1).replace(".", ",")} км` : `${Math.round(dTo / 50) * 50} м`} от неё и едете дальше.`,
+          "👉 Выйдите на ближайшей остановке — вот как доехать оттуда:",
+        ].join("\n"),
+        altFromLeg: i,
+        planB: { fromStopId: here, fromName: "📍 вы здесь", at: new Date(now + 2 * MIN).toISOString(), legIdx: i },
+      });
+    }
+  });
+  return out;
+}
+
+/** "✅ Я еду, всё в порядке": the GPS guess was wrong — resume the original plan. */
+export function backOnPlan(w: Watch, now: number): void {
+  w.offPlan = false;
+  for (const l of w.legs) if (l.notBoarded && now < new Date(l.arr).getTime()) l.alightNotified = false;
+}
+
+/** Forget every coordinate kept for this trip. */
+export function forgetPosition(w: Watch): void {
+  delete w.pos;
+  delete w.prevPos;
+  w.live = false;
 }
 
 export function describeWatch(w: Watch): string {
