@@ -8,7 +8,7 @@ import { clock } from "../../core/src/time.js";
 import type { TripData } from "../../desktop/src/trip.js";
 import type { PlanInput, PlanResult, TripStatus } from "../../desktop/src/lotse.js";
 
-export const APP_VERSION = "0.1.2";
+export const APP_VERSION = "0.1.3";
 
 export const cfg = { ...loadConfig({}), userAgent: `Lotse/${APP_VERSION}-android (+${REPO_URL})` };
 
@@ -35,6 +35,7 @@ export function makeData(tr = new Transitous(cfg)): PhoneData {
         except: p.except,
         max_results: 4,
         raw: true,
+        refine: true,
       });
       return { ...(r as unknown as PlanResult), source: TRANSITOUS_ATTRIBUTION, fetched_at: clock(new Date().toISOString()) ?? "", raw_itineraries: r.raw_itineraries ?? [] };
     },

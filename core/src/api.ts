@@ -6,6 +6,7 @@ import { resolvePlace } from "./places.js";
 import { clock, delayMinutes, parseUserTime } from "./time.js";
 import { lineName, mapItinerary, type MotisItinerary, type MotisLeg, type Transitous } from "./transitous.js";
 import { describeFilter, modesFor, type Category } from "./modes.js";
+import { laterStart, longestWait, rankItineraries } from "./rank.js";
 
 export interface PlanArgs {
   from: string;
@@ -20,6 +21,11 @@ export interface PlanArgs {
   except?: Category[];
   /** Add the MOTIS itineraries themselves (for watching a trip and drawing it). */
   raw?: boolean;
+  /**
+   * If the best option waits long somewhere, ask once more («arrive by» its arrival) for the one
+   * that leaves later and arrives as early. Costs one more router call.
+   */
+  refine?: boolean;
 }
 
 /** MOTIS itinerary for the apps: the line geometry stays (the map draws it), walking steps go. */
@@ -30,18 +36,30 @@ export function slimItinerary(it: MotisItinerary): MotisItinerary {
 export async function planTrip(tr: Transitous, cfg: Config, a: PlanArgs, now: Date = new Date()) {
   const [from, to] = await Promise.all([resolvePlace(tr, a.from), resolvePlace(tr, a.to)]);
   const time = parseUserTime(a.time, now);
-  const res = await tr.plan({
+  const base = {
     from: from.routerValue,
     to: to.routerValue,
-    time,
-    arriveBy: a.arrive_by,
     walkingSpeedKmh: a.walking_speed_kmh ?? cfg.walkingSpeedKmh,
     transferBufferMin: a.transfer_buffer_min ?? cfg.transferBufferMin,
     stepFree: a.step_free,
-    maxResults: a.max_results ?? 3,
     modes: modesFor(a.only, a.except),
-  });
-  const options = res.itineraries.map((it) => mapItinerary(it, now));
+  };
+  const res = await tr.plan({ ...base, time, arriveBy: a.arrive_by, maxResults: a.max_results ?? 3 });
+  let its = rankItineraries(res.itineraries);
+  let refined = false;
+  if (a.refine && !a.arrive_by && its[0] && longestWait(its[0]).min >= 20) {
+    try {
+      const again = await tr.plan({ ...base, time: new Date(its[0].endTime), arriveBy: true, maxResults: 3 });
+      const later = laterStart(its[0], again.itineraries);
+      if (later) {
+        its = [later, ...its];
+        refined = true;
+      }
+    } catch {
+      /* keep the first answer */
+    }
+  }
+  const options = its.map((it) => mapItinerary(it, now));
   const walkOnly = (res.direct ?? []).find((d) => d.legs.every((l) => l.mode === "WALK"));
   return {
     from: { understood_as: from.label, alternatives: from.alternatives, lat: from.lat, lon: from.lon },
@@ -56,7 +74,9 @@ export async function planTrip(tr: Transitous, cfg: Config, a: PlanArgs, now: Da
       : a.only?.length || a.except?.length
         ? "Маршрутов с таким транспортом нет. Попробуйте без фильтра или с другим видом транспорта."
         : "Маршрутов не найдено. Попробуйте другое время или уточните места.",
-    raw_itineraries: a.raw ? res.itineraries.map(slimItinerary) : undefined,
+    /** The first option leaves later than the router first offered and arrives just as early. */
+    later_start: refined || undefined,
+    raw_itineraries: a.raw ? its.map(slimItinerary) : undefined,
   };
 }
 

@@ -174,3 +174,36 @@ test("modes: words → categories → MOTIS modes", () => {
   assert.equal(new URL(t.planUrl({ from: "a", to: "b", walkingSpeedKmh: 5, transferBufferMin: 0, maxResults: 2, modes: ["TRAM", "BUS"] })).searchParams.get("transitModes"), "TRAM,BUS");
   assert.equal(new URL(t.stopTimesUrl({ stopId: "x", n: 5, modes: ["SUBURBAN"] })).searchParams.get("mode"), "SUBURBAN");
 });
+
+// ---------- which route to recommend ----------
+
+import { laterStart, longestWait, rankItineraries } from "../src/rank.js";
+
+function fakeIt(start: string, end: string, legs: [string, string, string][], transfers = legs.length - 1) {
+  // legs: [mode, start, end] in HH:MM (same day, UTC for simplicity)
+  const iso = (hm: string) => (hm.includes("T") ? `${hm}:00Z` : `2026-12-01T${hm}:00Z`);
+  return {
+    duration: 0,
+    startTime: iso(start),
+    endTime: iso(end),
+    transfers,
+    legs: legs.map(([mode, a, b], i) => ({ mode, startTime: iso(a), endTime: iso(b), duration: (new Date(iso(b)).getTime() - new Date(iso(a)).getTime()) / 1000, from: { name: `S${i}`, lat: 0, lon: 0 }, to: { name: `S${i + 1}`, lat: 0, lon: 0 }, scheduledStartTime: iso(a), scheduledEndTime: iso(b), realTime: false })),
+  } as any;
+}
+
+test("rank: earliest arrival first, not earliest departure; far-off options dropped", () => {
+  // Eilenburg → Leipzig, 1 Dec 2026 evening: the router's first answer waited an hour in Bad Düben.
+  const viaDueben = fakeIt("19:24", "21:59", [["BUS", "19:24", "19:53"], ["BUS", "20:50", "21:46"], ["WALK", "21:46", "21:59"]], 1);
+  const viaS4 = fakeIt("19:28", "21:39", [["WALK", "19:28", "19:36"], ["BUS", "19:36", "19:38"], ["SUBURBAN", "20:46", "21:03"], ["BUS", "21:09", "21:28"], ["WALK", "21:28", "21:39"]], 2);
+  const re10 = fakeIt("21:08", "22:04", [["BUS", "21:16", "21:18"], ["REGIONAL_RAIL", "21:31", "21:52"]], 1);
+  const nextMorning = fakeIt("21:24", "2026-12-02T04:08", [["BUS", "21:24", "21:53"], ["BUS", "2026-12-02T02:59", "2026-12-02T03:55"]], 1);
+  const r = rankItineraries([viaDueben, viaS4, re10, nextMorning]);
+  assert.equal(r[0], viaS4);
+  assert.ok(!r.includes(nextMorning));
+  assert.equal(longestWait(viaS4).min, 68);
+  assert.equal(longestWait(viaDueben).min, 57);
+  // The same arrival, leaving an hour later (walk to the station instead of the early bus):
+  const walkLater = fakeIt("20:31", "21:39", [["WALK", "20:31", "20:46"], ["SUBURBAN", "20:46", "21:03"], ["BUS", "21:09", "21:28"], ["WALK", "21:28", "21:39"]], 1);
+  assert.equal(laterStart(viaS4, [viaS4, walkLater]), walkLater);
+  assert.equal(laterStart(viaS4, [re10]), undefined, "arrives later: not an option");
+});

@@ -35,12 +35,13 @@ export function friendly(e: unknown): string {
 }
 
 /** Runs a search the way the bot reads it; a bare destination starts «здесь» (GPS), else at «дом». */
-export async function runSearch(text: string, opts: { fromHere?: boolean } = {}) {
+export async function runSearch(text: string, opts: { fromHere?: boolean; toLabel?: string; shown?: string } = {}) {
   const e = engine;
   const at = Date.now();
   const places: SavedPlace[] = [...e.settings.places];
   let defaultFrom = "дом";
-  e.setSearch({ text, busy: true, at });
+  const shownText = opts.shown ?? text;
+  e.setSearch({ text: shownText, busy: true, at });
   if (opts.fromHere !== false) {
     try {
       const me = await locate();
@@ -53,20 +54,20 @@ export async function runSearch(text: string, opts: { fromHere?: boolean } = {})
     }
   }
   if (/^здесь(?![а-яё])/i.test(text) && defaultFrom !== HERE) {
-    e.setSearch({ text, error: "Не вижу, где вы: разрешите Lotse точную геопозицию и включите GPS.", at });
+    e.setSearch({ text: shownText, error: "Не вижу, где вы: разрешите Lotse точную геопозицию и включите GPS.", at });
     return;
   }
   const q = parseQuery(text, places, new Date(), defaultFrom);
   if (!q.ok) {
-    e.setSearch({ text, error: q.error, at });
+    e.setSearch({ text: shownText, error: q.error, at });
     return;
   }
   try {
     const plan = await e.data.plan({ from: q.q.from, to: q.q.to, time: q.q.time, arrive_by: q.q.arriveBy, only: q.q.include, except: q.q.exclude, ...e.planOpts() });
     const fromLabel = q.q.fromLabel === HERE ? "здесь" : q.q.fromLabel;
-    const toLabel = places.some((p) => p.key === q.q.toLabel) ? q.q.toLabel : short(plan.to.understood_as);
+    const toLabel = opts.toLabel ?? (places.some((p) => p.key === q.q.toLabel) ? q.q.toLabel : short(plan.to.understood_as));
     e.setSearch({
-      text,
+      text: shownText,
       at,
       plan,
       meta: {
@@ -82,7 +83,7 @@ export async function runSearch(text: string, opts: { fromHere?: boolean } = {})
       },
     });
   } catch (err) {
-    e.setSearch({ text, error: friendly(err), at });
+    e.setSearch({ text: shownText, error: friendly(err), at });
   }
 }
 
@@ -203,6 +204,9 @@ function Results({ goMap }: { goMap: () => void }) {
         {plan.transport_filter ? ` · ${plan.transport_filter}` : ""}
         {plan.walk_only_min ? ` · пешком ${plan.walk_only_min} мин` : ""}
       </Text>
+      {(plan as { later_start?: boolean }).later_start && (
+        <Text style={{ color: t.ink, fontSize: 15, marginBottom: 10, lineHeight: 21 }}>⏳ Раньше выходить нет смысла: приедете не раньше, только подождёте дольше.</Text>
+      )}
       <BestCard o={plan.options[0]} leave={plan.raw_itineraries[0] ? leaveTime(plan.raw_itineraries[0]) : undefined} now={now} onGo={() => void startOption(0)} onMap={() => show(0)} />
       {plan.options.slice(1).map((o, k) => (
         <SmallCard key={k} o={o} leave={plan.raw_itineraries[k + 1] ? leaveTime(plan.raw_itineraries[k + 1]) : undefined} now={now} onGo={() => void startOption(k + 1)} onMap={() => show(k + 1)} />
@@ -212,6 +216,13 @@ function Results({ goMap }: { goMap: () => void }) {
       </Text>
     </View>
   );
+}
+
+/** The longest wait at a change, minutes, and where. */
+function longestWaitOf(o: MappedOption): { wait: number; at?: string } {
+  const list = o.transfers ?? [];
+  const top = list.reduce<{ at: string; slack_min: number } | undefined>((a, b) => (!a || b.slack_min > a.slack_min ? b : a), undefined);
+  return { wait: top?.slack_min ?? 0, at: top?.at.split(" → ").pop() };
 }
 
 function transitLegs(o: MappedOption): MappedLeg[] {
@@ -224,6 +235,7 @@ function BestCard({ o, leave, now, onGo, onMap }: { o: MappedOption; leave?: str
   const first = legs[0];
   const walk0 = o.legs[0]?.mode === "WALK" ? (o.legs[0].minutes ?? 0) : 0;
   const tight = o.tightest_transfer_min ?? 0;
+  const { wait, at: waitAt } = longestWaitOf(o);
   return (
     <View style={{ borderRadius: 18, borderWidth: 1.5, borderColor: t.line, overflow: "hidden", marginBottom: 14 }}>
       {!!leave && (
@@ -257,7 +269,7 @@ function BestCard({ o, leave, now, onGo, onMap }: { o: MappedOption; leave?: str
         )}
         {o.changes > 0 && (
           <Text style={{ color: tight < 3 ? t.warn : t.ink, fontSize: 15, marginTop: 6 }}>
-            🔁 {changesText(o.changes)} · запас от {tight} мин{tight < 3 ? " — впритык" : ""}
+            🔁 {changesText(o.changes)} · {wait >= 15 ? `ждать ${wait} мин${waitAt ? ` — ${short(waitAt)}` : ""}` : `запас от ${tight} мин${tight < 3 ? " — впритык" : ""}`}
           </Text>
         )}
         <Text style={[{ color: t.ink, fontSize: 16, fontWeight: "700", marginTop: 6 }, TABULAR]}>
@@ -303,7 +315,10 @@ function SmallCard({ o, leave, now, onGo, onMap }: { o: MappedOption; leave?: st
         {first && <Time time={first.departure?.expected ?? first.departure?.planned} delay={first.departure?.delay_min} cancelled={first.cancelled} />}
       </View>
       <View style={[bs.row, { justifyContent: "space-between", marginTop: 8 }]}>
-        <Text style={{ color: t.grey, fontSize: 14 }}>{leave ? leaveText(leave, now) : ""}</Text>
+        <Text style={{ color: t.grey, fontSize: 14, flex: 1 }}>
+          {leave ? leaveText(leave, now) : ""}
+          {longestWaitOf(o).wait >= 15 ? ` · ждать ${longestWaitOf(o).wait} мин` : ""}
+        </Text>
         <Button title="Еду" small onPress={onGo} />
       </View>
     </Pressable>

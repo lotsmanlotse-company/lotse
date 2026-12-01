@@ -104,9 +104,11 @@ export function MapScreen({ goTrip }: { goTrip: () => void }) {
 
   const routeHere = () => {
     if (!pick) return;
-    const target = pick.place ?? `${pick.lat.toFixed(6)},${pick.lon.toFixed(6)}`;
+    const target = `${pick.lat.toFixed(6)},${pick.lon.toFixed(6)}`;
+    const name = pick.place ?? pick.found?.name ?? pick.name ?? "точка на карте";
     setPick(undefined);
-    void runSearch(pick.place ? (pick.place === "дом" ? "домой" : `в ${pick.place}`) : `здесь → ${target}`);
+    if (pick.place) void runSearch(pick.place === "дом" ? "домой" : `в ${pick.place}`);
+    else void runSearch(`здесь → ${target}`, { toLabel: name, shown: `→ ${name}` });
     goTrip();
   };
 
@@ -132,6 +134,7 @@ export function MapScreen({ goTrip }: { goTrip: () => void }) {
         compass
         compassPosition={{ top: insets.top + 70, right: 14 }}
         touchPitch={false}
+        androidView="texture"
         onDidFinishLoadingMap={() => setLoaded(true)}
         onPress={(ev) => void onPress(ev.nativeEvent.lngLat as [number, number], (ev.nativeEvent as any).features)}
         onLongPress={(ev) => void onPress(ev.nativeEvent.lngLat as [number, number])}

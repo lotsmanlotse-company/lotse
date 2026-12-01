@@ -7,6 +7,7 @@ import { HttpError } from "../../core/src/http.js";
 import { resolvePlace, type ResolvedPlace } from "../../core/src/places.js";
 import { berlinDate, clock, parseUserTime } from "../../core/src/time.js";
 import { mapItinerary, type MotisItinerary, type Transitous } from "../../core/src/transitous.js";
+import { rankItineraries } from "../../core/src/rank.js";
 import { HELP, matchSavedKey, parseIntent, type Filter, type Intent } from "./commands.js";
 import { CATEGORIES, categoryOfMode, CATEGORY_ORDER, describeFilter, isCategory, modesFor, type Category } from "../../core/src/modes.js";
 import { changesText, formatBoard, formatDepartures, formatLifts, formatPlanB, formatRoute, icon, leaveLine, status } from "./format.js";
@@ -221,7 +222,7 @@ async function routeAndSend(
     modes: modesFor(f.include, f.exclude),
   });
   // For "к 9:00" the main option is the latest one that still arrives in time.
-  let its = res.itineraries.slice(0, 3);
+  let its = rankItineraries(res.itineraries).slice(0, 3);
   const target = travelTime(t, now);
   if (t.arriveBy && target) {
     const main = pickOption(its, target.getTime(), true);
