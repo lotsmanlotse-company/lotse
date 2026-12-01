@@ -159,20 +159,7 @@ export function Home({ goMap }: { goMap: () => void }) {
         </View>
       )}
 
-      <Section title="Куда сходить рядом">
-        <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-          {CATEGORIES.slice(0, 8).map((c) => (
-            <Chip
-              key={c.key}
-              title={`${c.emoji} ${c.label}`}
-              onPress={() => {
-                engine.setPendingCategory(c.key);
-                goMap();
-              }}
-            />
-          ))}
-        </View>
-      </Section>
+      {!search?.plan && <GoOut goMap={goMap} />}
 
       {search?.busy && (
         <View style={[bs.row, { marginTop: 24 }]}>
@@ -182,12 +169,34 @@ export function Home({ goMap }: { goMap: () => void }) {
       )}
       {!!search?.error && !search.busy && <Text style={{ color: t.red, marginTop: 20, fontSize: 16, lineHeight: 22 }}>{search.error}</Text>}
       {search?.plan && !search.busy && <Results goMap={goMap} />}
+      {!!search?.plan && <GoOut goMap={goMap} />}
       {!search && places.length === 0 && (
         <Section title="Совет">
           <Text style={{ color: t.grey, fontSize: 15, lineHeight: 21 }}>Сохраните «дом» и «работа» на карте (долгое нажатие на точку) — тогда хватит одного касания.</Text>
         </Section>
       )}
     </ScrollView>
+  );
+}
+
+/** «Куда сходить рядом»: one tap opens the map with places of that kind around you. */
+function GoOut({ goMap }: { goMap: () => void }) {
+  return (
+    <Section title="Куда сходить рядом">
+      <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+        {CATEGORIES.slice(0, 8).map((c) => (
+          <Chip
+            key={c.key}
+            title={`${c.emoji} ${c.label}`}
+            onPress={() => {
+              engine.setPendingCategory(c.key);
+              goMap();
+            }}
+          />
+        ))}
+      </View>
+    </Section>
+
   );
 }
 
