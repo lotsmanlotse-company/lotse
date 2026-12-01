@@ -52,6 +52,8 @@ export interface MotisLeg {
   agencyName?: string;
   cancelled?: boolean;
   intermediateStops?: MotisPlace[];
+  /** Encoded polyline of the line the vehicle runs (MOTIS); `precision` decimals, usually 6. */
+  legGeometry?: { points: string; precision?: number; length?: number };
   alerts?: MotisAlert[];
   wheelchairAccessible?: string;
 }

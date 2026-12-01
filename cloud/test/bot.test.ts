@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { loadConfig } from "../../core/src/config.js";
 import { setFetch } from "../../core/src/http.js";
 import { Transitous, type MotisItinerary, type MotisPlanResponse } from "../../core/src/transitous.js";
-import { handleUpdate, tick, type Deps, type Store } from "../src/bot.js";
+import { handleOwnTracks, handleUpdate, tick, type Deps, type Store } from "../src/bot.js";
 import { parseIntent } from "../src/commands.js";
 import { formatRoute, when } from "../src/format.js";
 import { createWatch, evaluate, applyTrip, nextCheck, updatePosition, evaluateLocation, backOnPlan, forgetPosition, type Watch } from "../src/watch.js";
@@ -306,6 +306,7 @@ test("bot: route → watch → alerts → end-of-trip question", async () => {
   h.setNow(new Date("2026-11-30T20:12:00Z").getTime());
   await tick(h.d);
   assert.match(h.sent.at(-1)!.html, /Пора идти на остановку/);
+  assert.match(h.sent.at(-1)!.html, /📍 <i>Хотите, чтобы я вёл по геопозиции\? Скрепка → Геопозиция → «Транслировать»\.<\/i>$/);
   assert.equal(h.takeAlarm(), new Date("2026-11-30T20:13:00Z").getTime());
 
   // Tram 1 picks up 9 minutes of delay → the change at Hbf is at risk.
@@ -728,7 +729,8 @@ test("live location: riding on after a change is not «проехали»", () =
   // On tram 1 (left Schönauer 21:38), moving fast away from where bus 65 ended.
   updatePosition(w, { ...along(a, b, 0.1), at: T("2026-11-30T20:40:00Z") });
   updatePosition(w, { ...along(a, b, 0.15), at: T("2026-11-30T20:41:00Z") });
-  assert.deepEqual(evaluateLocation(w, T("2026-11-30T20:41:10Z")), []);
+  const a1 = evaluateLocation(w, T("2026-11-30T20:41:10Z"));
+  assert.deepEqual(a1.map((x) => x.html.split("\n")[0]), ["✅ <b>Вижу, вы едете: трамвай 1 → Mockau, Post</b>"], "only «on board», no «проехали»");
   assert.equal(w.offPlan, undefined);
 });
 
@@ -746,4 +748,44 @@ test("bot: a trip handed over from Lotse Desktop is re-planned and watched", asy
   assert.equal(plan.searchParams.get("fromPlace"), "51.30170,12.30480");
   assert.equal((await h.d.store.list("watch:")).size, 1);
   assert.deepEqual(parseIntent("/start"), { kind: "start" });
+});
+
+test("bot: OwnTracks — personal link, points only during a watched trip, off", async () => {
+  const h = harness(T("2026-11-30T19:00:00Z"));
+  h.d.origin = "https://lotse.example.workers.dev";
+  await handleUpdate(msg(42, "/start"), h.d);
+  await handleUpdate(msg(42, "/owntracks"), h.d);
+  const setup = h.sent.at(-1)!.html;
+  const token = /owntracks\/([A-Za-z0-9_-]{20,})/.exec(setup)?.[1];
+  assert.ok(token, setup);
+  assert.match(setup, /<code>https:\/\/lotse\.example\.workers\.dev\/owntracks\//);
+  assert.match(setup, /только во время поездки, за которой слежу/);
+
+  const point = (lat: number, lon: number, at: number) => JSON.stringify({ _type: "location", lat, lon, acc: 12, vel: 4, tst: Math.round(at / 1000), tid: "ph" });
+  assert.equal(await handleOwnTracks("wrong", point(51.3, 12.3, h.d.now()), h.d), 401);
+  const before = h.sent.length;
+  assert.equal(await handleOwnTracks(token!, point(51.3017, 12.3048, h.d.now()), h.d), 200);
+  assert.equal(h.sent.length, before, "no trip → the point is dropped");
+  assert.equal(await h.d.store.get("lastLocation"), undefined);
+
+  // With a watched trip the point is used.
+  await handleUpdate(msg(42, "51.3017,12.3048 → Leipzig Hbf"), h.d);
+  await handleUpdate(cb(42, "w:id2:0"), h.d);
+  h.setNow(T("2026-11-30T20:05:00Z"));
+  assert.equal(await handleOwnTracks(token!, point(51.3017, 12.3048, h.d.now()), h.d), 200);
+  assert.match(h.sent.at(-1)!.html, /📍 <b>OwnTracks на связи — вижу, где вы\.<\/b>/);
+  const w = [...(await h.d.store.list<Watch>("watch:")).values()][0];
+  assert.equal(w.pos?.kmh, 4);
+  // A point the phone kept offline for 20 minutes is ignored.
+  assert.equal(await handleOwnTracks(token!, point(51.31, 12.31, h.d.now() - 20 * 60_000), h.d), 200);
+  assert.equal([...(await h.d.store.list<Watch>("watch:")).values()][0].pos?.lat, 51.3017);
+  // With OwnTracks on, the leave message does not ask to share location in Telegram.
+  h.setNow(T("2026-11-30T20:12:00Z"));
+  await tick(h.d);
+  const leave = h.sent.find((m) => m.html.includes("Пора идти"))!;
+  assert.doesNotMatch(leave.html, /Скрепка/);
+
+  await handleUpdate(msg(42, "/owntracks off"), h.d);
+  assert.match(h.sent.at(-1)!.html, /OwnTracks отключён/);
+  assert.equal(await handleOwnTracks(token!, point(51.3, 12.3, h.d.now()), h.d), 401);
 });

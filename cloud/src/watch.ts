@@ -6,6 +6,7 @@ import { lineName } from "../../core/src/transitous.js";
 import { clock } from "../../core/src/time.js";
 import { esc } from "./telegram.js";
 import { distanceM } from "../../core/src/places.js";
+import { decodePolyline, length, makeTrack, maxKmh, project, thin, vehicleAlong, type Shape, type Track } from "./geo.js";
 import { icon, short } from "./format.js";
 
 export interface WatchLeg {
@@ -35,6 +36,16 @@ export interface WatchLeg {
   toLon?: number;
   notBoarded?: boolean;
   missedStop?: boolean;
+  /** The line the vehicle runs along (from the route geometry, else its stops), thinned. */
+  shape?: Shape;
+  /** The shape is the real route geometry (not just straight lines between stops). */
+  shapeExact?: boolean;
+  /** The line was already extended with the whole trip's geometry. */
+  shapeExtended?: boolean;
+  /** Live location matched this leg's vehicle. */
+  boarded?: boolean;
+  /** Last matched position along the line, metres — keeps loops from confusing the match. */
+  lastAlong?: number;
 }
 
 /** One live-location sample. Kept only inside an active watch and dropped with it. */
@@ -43,6 +54,8 @@ export interface Pos {
   lon: number;
   at: number;
   acc?: number;
+  /** Speed the phone reported, km/h (OwnTracks). */
+  kmh?: number;
 }
 
 export interface Watch {
@@ -72,6 +85,8 @@ export interface Watch {
 }
 
 export interface Alert {
+  /** «leave» = time to go to the stop (the bot may suggest sharing live location then). */
+  kind?: "leave";
   /** Location-based guess: offer "✅ Я еду, всё в порядке" in case it is wrong. */
   guess?: boolean;
   html: string;
@@ -127,6 +142,7 @@ export function createWatch(it: MotisItinerary, chatId: number, id: string, titl
       fromLon: l.from.lon,
       toLat: l.to.lat,
       toLon: l.to.lon,
+      ...legShape(l),
     });
   }
   return {
@@ -184,6 +200,32 @@ export function applyTrip(w: Watch, legIdx: number, trip: MotisItinerary): void 
   const bi = board ? all.indexOf(board) : -1;
   const ai = alight ? all.indexOf(alight) : -1;
   if (bi >= 0 && ai > bi) leg.between = all.slice(bi + 1, ai).map((p) => ({ name: p.name, time: stopTime(p) ?? "", lat: p.lat, lon: p.lon })).filter((x) => x.time);
+  if (!leg.shapeExtended) extendShape(leg, t);
+}
+
+/**
+ * The whole trip's line runs past your stop, which the planned leg's line does not: take the part
+ * from 0.5 km before boarding to 3 km after your stop, so «проехали» can be seen on the line itself.
+ */
+function extendShape(leg: WatchLeg, t: MotisLeg): void {
+  leg.shapeExtended = true;
+  const g = t.legGeometry;
+  if (!g?.points || leg.fromLat === undefined || leg.toLat === undefined) return;
+  try {
+    const pts = decodePolyline(g.points, g.precision ?? 6);
+    if (pts.length < 2) return;
+    const track = makeTrack(thin(pts, 4000));
+    const a = project(track, { lat: leg.fromLat, lon: leg.fromLon! }, 0);
+    const b = project(track, { lat: leg.toLat, lon: leg.toLon! }, a.along);
+    if (a.off > 300 || b.off > 300 || b.along <= a.along) return;
+    const keep = track.pts.filter((_, k) => track.cum[k] >= a.along - 500 && track.cum[k] <= b.along + 3000);
+    if (keep.length >= 2) {
+      leg.shape = thin(keep, 200);
+      leg.shapeExact = true;
+    }
+  } catch {
+    /* keep the planned line */
+  }
 }
 
 const mins = (a: string, b: string) => Math.round((new Date(b).getTime() - new Date(a).getTime()) / MIN);
@@ -368,10 +410,27 @@ export function evaluate(w: Watch, now: number): Alert[] {
       lines.push(arrivalLine(w, now));
       const t = transferLine(w, now);
       if (t) lines.push(t);
-      out.push({ html: lines.join("\n") });
+      out.push({ html: lines.join("\n"), kind: "leave" });
     }
   }
   return out;
+}
+
+/** The leg's line: its geometry when the router sent one, else straight lines between its stops. */
+function legShape(l: MotisLeg): { shape?: Shape; shapeExact?: boolean } {
+  const g = l.legGeometry;
+  if (g?.points) {
+    try {
+      const pts = decodePolyline(g.points, g.precision ?? 6);
+      const near = (a: { lat?: number; lon?: number }) => a.lat === undefined || pts.some((x) => distanceM(x, { lat: a.lat!, lon: a.lon! }) < 500);
+      // Trust the geometry only if it really runs from the boarding stop to the alighting stop.
+      if (pts.length >= 2 && pts.every((x) => Math.abs(x.lat) <= 90 && Math.abs(x.lon) <= 180) && near(l.from) && near(l.to)) return { shape: thin(pts, 150), shapeExact: true };
+    } catch {
+      /* fall back to the stops */
+    }
+  }
+  const stops = [l.from, ...(l.intermediateStops ?? []), l.to].filter((x) => x.lat !== undefined && x.lon !== undefined);
+  return stops.length >= 2 ? { shape: thin(stops.map((x) => ({ lat: x.lat!, lon: x.lon! })), 150), shapeExact: false } : {};
 }
 
 /** "🔔 Через 3 мин выходить: …" with stops left and what comes next. */
@@ -407,26 +466,83 @@ function alightMessage(w: Watch, i: number, now: number, gps?: { distM: number; 
 /** Rough travel speed by mode, metres per minute — turns "3 minutes before" into a distance. */
 const M_PER_MIN: Record<string, number> = { TRAM: 330, BUS: 330, COACH: 900, SUBWAY: 550, SUBURBAN: 800, REGIONAL_RAIL: 1000, REGIONAL_FAST_RAIL: 1200, LONG_DISTANCE: 1500, HIGHSPEED_RAIL: 2000 };
 
+/** The leg's line with its stops placed on it, and where the vehicle should be by live times. */
+interface LegGeo {
+  track: Track;
+  fromAlong: number;
+  toAlong: number;
+  between: { along: number; at: number }[];
+  stops: { along: number; at: number }[];
+}
+
+function legGeo(l: WatchLeg): LegGeo | undefined {
+  if (!l.shape || l.shape.length < 2) return undefined;
+  const track = makeTrack(l.shape);
+  const fromAlong = l.fromLat !== undefined && l.fromLon !== undefined ? project(track, { lat: l.fromLat, lon: l.fromLon }, 0).along : 0;
+  let hint = fromAlong;
+  const between = (l.between ?? [])
+    .filter((x) => x.lat !== undefined && x.lon !== undefined)
+    .map((x) => {
+      hint = project(track, { lat: x.lat!, lon: x.lon! }, hint).along;
+      return { along: hint, at: new Date(x.time).getTime() };
+    });
+  const toAlong = l.toLat !== undefined && l.toLon !== undefined ? project(track, { lat: l.toLat, lon: l.toLon }, length(track)).along : length(track);
+  const stops = [{ along: fromAlong, at: new Date(l.dep).getTime() }, ...between, { along: toAlong, at: new Date(l.arr).getTime() }];
+  return { track, fromAlong, toAlong, between, stops };
+}
+
+function fmtDist(m: number): string {
+  return m >= 1000 ? `${(m / 1000).toFixed(1).replace(".", ",")} км` : `${Math.max(50, Math.round(m / 50) * 50)} м`;
+}
+
 function gpsSaysFar(w: Watch, l: WatchLeg, now: number, lead: number): boolean {
   const p = w.pos;
   if (!p || now - p.at > 2 * MIN || (p.acc !== undefined && p.acc > 150) || l.toLat === undefined || l.toLon === undefined) return false;
-  return distanceM(p, { lat: l.toLat, lon: l.toLon }) > lead * (M_PER_MIN[l.mode] ?? 500) * 1.5;
+  const limit = lead * (M_PER_MIN[l.mode] ?? 500) * 1.5;
+  const g = legGeo(l);
+  if (g) {
+    const me = project(g.track, p, l.lastAlong);
+    if (me.off <= 80 + Math.min(p.acc ?? 30, 100)) return g.toAlong - me.along > limit;
+  }
+  return distanceM(p, { lat: l.toLat, lon: l.toLon }) > limit;
 }
 
-export function updatePosition(w: Watch, p: Pos): void {
-  if (w.pos && p.at <= w.pos.at) return;
+/** The leg you should be on (or about to board) at time `t`. */
+function legAt(w: Watch, t: number): WatchLeg | undefined {
+  return w.legs.find((l) => t < new Date(l.arr).getTime() + 10 * MIN);
+}
+
+/**
+ * Takes a new point unless it is older than the last one, too inaccurate, or a jump no vehicle
+ * could make (a reflection between buildings). Returns whether it was taken.
+ */
+export function updatePosition(w: Watch, p: Pos): boolean {
+  if (w.pos && p.at <= w.pos.at) return false;
+  if (p.acc !== undefined && p.acc > 300) return false;
+  if (w.pos) {
+    const dt = (p.at - w.pos.at) / 3_600_000;
+    const kmh = distanceM(w.pos, p) / 1000 / Math.max(dt, 1 / 3600);
+    const better = p.acc !== undefined && w.pos.acc !== undefined && p.acc * 3 < w.pos.acc;
+    if (dt < 10 / 60 && kmh > maxKmh(legAt(w, p.at)?.mode) * 1.3 && !better) return false;
+  }
   w.prevPos = w.pos;
   w.pos = p;
+  return true;
 }
 
 function speedKmh(a: Pos | undefined, b: Pos | undefined): number | undefined {
+  if (b?.kmh !== undefined) return b.kmh;
   if (!a || !b) return undefined;
   const dt = (b.at - a.at) / 3_600_000;
   if (dt < 5 / 3600) return undefined;
   return distanceM(a, b) / 1000 / dt;
 }
 
-/** What the live position tells us: time to get off, did not board, rode past the stop. */
+/**
+ * What the live position tells us: you are on board, time to get off, you did not board, you rode
+ * past your stop. The point is matched to the vehicle's line and compared with where the vehicle
+ * itself is by live data; without a line it falls back to straight distances.
+ */
 export function evaluateLocation(w: Watch, now: number): Alert[] {
   const p = w.pos;
   if (!p || w.offPlan || now - p.at > 10 * MIN || (p.acc !== undefined && p.acc > 150)) return [];
@@ -435,66 +551,116 @@ export function evaluateLocation(w: Watch, now: number): Alert[] {
   const fresh = now - p.at <= 3 * MIN;
   const out: Alert[] = [];
   const speed = speedKmh(w.prevPos, p);
+  const slow = speed === undefined || speed < 8;
   const here = `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
   const lead = w.alightLeadMin ?? DEFAULT_ALIGHT_LEAD;
+  const acc = Math.min(p.acc ?? 30, 100);
 
   w.legs.forEach((l, i) => {
-    if (l.cancelled) return;
+    if (l.cancelled || w.offPlan) return;
     const dep = new Date(l.dep).getTime();
     const arr = new Date(l.arr).getTime();
-    const dFrom = l.fromLat !== undefined && l.fromLon !== undefined ? distanceM(p, { lat: l.fromLat, lon: l.fromLon }) : undefined;
-    const to = l.toLat !== undefined && l.toLon !== undefined ? { lat: l.toLat, lon: l.toLon } : undefined;
-    const dTo = to ? distanceM(p, to) : undefined;
+    const next = w.legs[i + 1];
+    const windowEnd = Math.min(arr + 10 * MIN, next ? new Date(next.dep).getTime() : Infinity);
+    if (now < dep - 2 * MIN || now >= windowEnd) return;
 
-    // Still at the stop well after the vehicle left → probably not on board.
-    if (!w.offPlan && !l.notBoarded && now >= dep + 2 * MIN && now < arr && dFrom !== undefined && dFrom < 250 && (speed === undefined || speed < 8) && (fresh || now >= dep + 3 * MIN)) {
+    const from = l.fromLat !== undefined && l.fromLon !== undefined ? { lat: l.fromLat, lon: l.fromLon } : undefined;
+    const to = l.toLat !== undefined && l.toLon !== undefined ? { lat: l.toLat, lon: l.toLon } : undefined;
+    const dFrom = from ? distanceM(p, from) : undefined;
+    const g = legGeo(l);
+    const vAlong = g ? vehicleAlong(g.stops, now) : undefined;
+    const me = g ? project(g.track, p, l.lastAlong ?? vAlong) : undefined;
+    // Real geometry: within ~60 m of the line. Straight lines between stops cut corners: allow more.
+    const tolerance = (l.shapeExact ? 60 : 250) + acc;
+    const onRoute = !!me && me.off <= tolerance;
+    if (me && onRoute) l.lastAlong = me.along;
+    const prevOff = g && w.prevPos ? project(g.track, w.prevPos, l.lastAlong).off : undefined;
+
+    const notBoarded = (why: string) => {
       l.notBoarded = true;
       l.alightNotified = true;
       w.offPlan = true;
       out.push({
         guess: true,
-        html: [
-          `🤔 <b>Похоже, вы не сели: ${esc(vehicle(l, { lower: true }))}</b>`,
-          `Он ушёл в ${esc(clock(l.dep))}, а вы всё ещё у остановки ${esc(shortName(l.fromName))}.`,
-          "Ничего страшного — ищу, как доехать отсюда:",
-        ].join("\n"),
+        html: [`🤔 <b>Похоже, вы не сели: ${esc(vehicle(l, { lower: true }))}</b>`, why, "Ничего страшного — ищу, как доехать отсюда:"].join("\n"),
         altFromLeg: i,
         planB: { fromStopId: here, fromName: "📍 вы здесь", at: new Date(now).toISOString(), legIdx: i },
       });
-      return;
-    }
+    };
 
-    // Close to the stop where you get off → time to get ready (whichever comes first: distance or time).
-    if (fresh && !w.offPlan && !l.alightNotified && now >= dep - MIN && now < arr + 2 * MIN && dTo !== undefined && to) {
-      const threshold = lead * (M_PER_MIN[l.mode] ?? 500);
-      const approaching = !w.prevPos || distanceM(w.prevPos, to) >= dTo;
-      if (dTo <= threshold && approaching && (dFrom === undefined || dFrom > 150)) {
-        l.alightNotified = true;
-        const speedM = M_PER_MIN[l.mode] ?? 500;
-        // Stops still ahead: those closer to your stop than you are (good enough for city lines).
-        const ahead = (l.between ?? []).filter((x) => x.lat !== undefined && x.lon !== undefined && distanceM({ lat: x.lat, lon: x.lon }, to) < dTo - 50);
-        const known = (l.between ?? []).every((x) => x.lat !== undefined);
-        out.push({ html: alightMessage(w, i, now, { distM: dTo, leftMin: Math.max(1, Math.round(dTo / speedM)), stopsLeft: known ? ahead.length + 1 : undefined }) });
+    // 1. Not on board.
+    if (!l.boarded && !l.notBoarded && now >= dep + 2 * MIN && now < arr) {
+      const gone = vAlong === undefined || !g || vAlong > g.fromAlong + 300;
+      // Still at the stop (or behind the vehicle on its line), not moving.
+      if (dFrom !== undefined && dFrom < 250 && slow && gone && (fresh || now >= dep + 3 * MIN)) {
+        notBoarded(`Он ушёл в ${esc(clock(l.dep))}, а вы всё ещё у остановки ${esc(shortName(l.fromName))}.`);
+        return;
+      }
+      if (me && onRoute && slow && vAlong !== undefined && vAlong - me.along > 500 && fresh) {
+        notBoarded(`Он уже на ${fmtDist(vAlong - me.along)} впереди вас.`);
+        return;
+      }
+      // Away from the vehicle's line twice in a row, a few minutes after it left.
+      if (g && me && l.shapeExact && fresh && now >= dep + 3 * MIN && !onRoute && me.off > 200 && prevOff !== undefined && prevOff > 200 && (dFrom ?? 0) > 250) {
+        notBoarded(`Он ушёл в ${esc(clock(l.dep))} с ${esc(shortName(l.fromName))}, а вы сейчас в стороне от его маршрута.`);
+        return;
       }
     }
 
-    // After the arrival time, moving fast and away from the stop → rode past it.
-    // Window: from a minute after arrival until the next vehicle leaves (then moving away is expected), max 10 min.
-    const next = w.legs[i + 1];
-    const windowEnd = Math.min(arr + 10 * MIN, next ? new Date(next.dep).getTime() : Infinity);
-    if (fresh && !w.offPlan && !l.missedStop && !l.notBoarded && now >= arr + MIN && now < windowEnd && dTo !== undefined && to && dTo > 700 && speed !== undefined && speed > 12 && w.prevPos && distanceM(w.prevPos, to) < dTo) {
-      l.missedStop = true;
-      w.offPlan = true;
+    // 2. On board: on the line, past the boarding stop, moving with the vehicle.
+    if (g && me && onRoute && !l.boarded && !l.notBoarded && fresh && now >= dep - MIN && now < arr && me.along > g.fromAlong + 120 && !slow && vAlong !== undefined && Math.abs(me.along - vAlong) < 600) {
+      l.boarded = true;
+      const left = g.between.filter((b) => b.along > me.along + 30).length + 1;
       out.push({
-        guess: true,
-        html: [
-          `⚠️ <b>Похоже, вы проехали свою остановку: ${esc(shortName(l.toName))}</b>`,
-          `Вы уже примерно в ${dTo >= 1000 ? `${(dTo / 1000).toFixed(1).replace(".", ",")} км` : `${Math.round(dTo / 50) * 50} м`} от неё и едете дальше.`,
-          "👉 Выйдите на ближайшей остановке — вот как доехать оттуда:",
-        ].join("\n"),
-        altFromLeg: i,
-        planB: { fromStopId: here, fromName: "📍 вы здесь", at: new Date(now + 2 * MIN).toISOString(), legIdx: i },
+        html: [`✅ <b>Вижу, вы едете: ${esc(vehicle(l, { lower: true }))}${l.headsign ? ` → ${esc(shortName(l.headsign))}` : ""}</b>`, `Выходить на ${esc(shortName(l.toName))} в <b>${esc(clock(l.arr))}</b>, остановок: ${left}. Напомню заранее.`].join("\n"),
       });
+    }
+
+    // 3. Time to get off: by distance left along the line (or straight, without a line).
+    if (fresh && !l.alightNotified && now >= dep - MIN && now < arr + 2 * MIN) {
+      const speedM = M_PER_MIN[l.mode] ?? 500;
+      const threshold = lead * speedM;
+      if (g && me && onRoute && (l.boarded || me.along > g.fromAlong + 150)) {
+        const remaining = g.toAlong - me.along;
+        if (remaining <= threshold && remaining > -80) {
+          l.alightNotified = true;
+          const left = g.between.filter((b) => b.along > me.along + 30).length + 1;
+          out.push({ html: alightMessage(w, i, now, { distM: Math.max(0, remaining), leftMin: Math.max(1, Math.round(remaining / speedM)), stopsLeft: left }) });
+        }
+      } else if (to && !(g && me && onRoute)) {
+        const dTo = distanceM(p, to);
+        const approaching = !w.prevPos || distanceM(w.prevPos, to) >= dTo;
+        if (dTo <= threshold && approaching && (dFrom === undefined || dFrom > 150)) {
+          l.alightNotified = true;
+          const ahead = (l.between ?? []).filter((x) => x.lat !== undefined && x.lon !== undefined && distanceM({ lat: x.lat, lon: x.lon }, to) < dTo - 50);
+          const known = (l.between ?? []).every((x) => x.lat !== undefined);
+          out.push({ html: alightMessage(w, i, now, { distM: dTo, leftMin: Math.max(1, Math.round(dTo / speedM)), stopsLeft: known ? ahead.length + 1 : undefined }) });
+        }
+      }
+    }
+
+    // 4. Rode past the stop: further along the same line, still moving (until the next vehicle leaves).
+    if (fresh && !l.missedStop && !l.notBoarded) {
+      let beyond: number | undefined;
+      if (g && me && onRoute && now >= arr - 5 * MIN && me.along > g.toAlong + 350 && (speed === undefined || speed > 10)) beyond = me.along - g.toAlong;
+      else if (!(g && me && onRoute) && to && now >= arr + MIN && speed !== undefined && speed > 12 && w.prevPos) {
+        const dTo = distanceM(p, to);
+        if (dTo > 700 && distanceM(w.prevPos, to) < dTo) beyond = dTo;
+      }
+      if (beyond !== undefined) {
+        l.missedStop = true;
+        w.offPlan = true;
+        out.push({
+          guess: true,
+          html: [
+            `⚠️ <b>Похоже, вы проехали свою остановку: ${esc(shortName(l.toName))}</b>`,
+            `Вы уже примерно в ${fmtDist(beyond)} от неё и едете дальше.`,
+            "👉 Выйдите на ближайшей остановке — вот как доехать оттуда:",
+          ].join("\n"),
+          altFromLeg: i,
+          planB: { fromStopId: here, fromName: "📍 вы здесь", at: new Date(now + 2 * MIN).toISOString(), legIdx: i },
+        });
+      }
     }
   });
   return out;

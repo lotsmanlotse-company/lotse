@@ -1,11 +1,12 @@
 // Lotse Cloud entry point.
 //  - POST /telegram: Telegram webhook (checked with a secret header), handed to the bot's Durable Object.
+//  - POST /owntracks/<token>: live points from the OwnTracks app (owner's token), used only during a watched trip.
 //  - The Durable Object keeps state in SQLite storage and wakes itself with alarms while a trip is watched.
 
 import { DurableObject } from "cloudflare:workers";
 import { loadConfig } from "../../core/src/config.js";
 import { Transitous } from "../../core/src/transitous.js";
-import { handleUpdate, tick, type Deps, type Store } from "./bot.js";
+import { handleOwnTracks, handleUpdate, tick, type Deps, type Store } from "./bot.js";
 import type { Obs, ObsStore } from "./obs.js";
 import { Telegram, type TgUpdate } from "./telegram.js";
 
@@ -24,7 +25,7 @@ export interface Env {
 }
 
 export class LotseBot extends DurableObject<Env> {
-  private deps(): Deps {
+  private deps(origin?: string): Deps {
     const storage = this.ctx.storage;
     const store: Store = {
       get: (k) => storage.get(k),
@@ -84,12 +85,18 @@ export class LotseBot extends DurableObject<Env> {
         if (current === null || at < current) await storage.setAlarm(at);
       },
       ownerOverride: Number.isFinite(owner) && owner !== 0 ? owner : undefined,
+      origin,
     };
   }
 
   async fetch(request: Request): Promise<Response> {
+    const origin = request.headers.get("X-Lotse-Origin") ?? undefined;
+    if (new URL(request.url).pathname === "/owntracks") {
+      const status = await handleOwnTracks(request.headers.get("X-Lotse-Token") ?? "", await request.text(), this.deps(origin));
+      return new Response(status === 200 ? "[]" : "unauthorized", { status, headers: { "content-type": "application/json" } });
+    }
     const update = (await request.json()) as TgUpdate;
-    await handleUpdate(update, this.deps());
+    await handleUpdate(update, this.deps(origin));
     return new Response("ok");
   }
 
@@ -109,8 +116,17 @@ export default {
       const body = await request.text();
       const stub = env.BOT.get(env.BOT.idFromName("owner"));
       // Answer Telegram at once; the bot keeps working in the background.
-      ctx.waitUntil(stub.fetch("https://lotse.internal/update", { method: "POST", body }).then((r) => r.text()));
+      ctx.waitUntil(stub.fetch("https://lotse.internal/update", { method: "POST", body, headers: { "X-Lotse-Origin": url.origin } }).then((r) => r.text()));
       return new Response("ok");
+    }
+    // OwnTracks (HTTP mode): the token is the last part of the address, or the Basic-auth password.
+    if (request.method === "POST" && (url.pathname === "/owntracks" || url.pathname.startsWith("/owntracks/"))) {
+      let token = decodeURIComponent(url.pathname.slice("/owntracks/".length));
+      const auth = request.headers.get("Authorization");
+      if (!token && auth?.startsWith("Basic ")) token = atob(auth.slice(6)).split(":").slice(1).join(":");
+      if (!token || token.length > 100) return new Response("unauthorized", { status: 401 });
+      const stub = env.BOT.get(env.BOT.idFromName("owner"));
+      return stub.fetch("https://lotse.internal/owntracks", { method: "POST", body: await request.text(), headers: { "X-Lotse-Token": token, "X-Lotse-Origin": url.origin } });
     }
     return new Response("not found", { status: 404 });
   },

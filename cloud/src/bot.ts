@@ -13,7 +13,7 @@ import { changesText, formatBoard, formatDepartures, formatLifts, formatPlanB, f
 import { formatStats, inActiveHours, plural, MAX_TRACKED, nextSample, obsFromStopTimes, SAMPLE_EVERY_MS, toCsv, type Obs, type ObsStore, type TrackedStop } from "./obs.js";
 import { describePatrol, dueRun, nextFire, parsePatrol, type Patrol, type PatrolEnd } from "./patrol.js";
 import { esc, type Keyboard, type TgMessage, type TgUpdate } from "./telegram.js";
-import { activeLegs, applyTrip, backOnPlan, createWatch, DEFAULT_ALIGHT_LEAD, describeWatch, evaluate, evaluateLocation, forgetPosition, isOver, nextCheck, updatePosition, type Alert, type Watch } from "./watch.js";
+import { activeLegs, applyTrip, backOnPlan, createWatch, DEFAULT_ALIGHT_LEAD, describeWatch, evaluate, evaluateLocation, forgetPosition, isOver, nextCheck, updatePosition, type Alert, type Pos, type Watch } from "./watch.js";
 
 export interface Store {
   get<T>(key: string): Promise<T | undefined>;
@@ -41,6 +41,8 @@ export interface Deps {
   /** Schedule a tick at `at` unless an earlier one is already pending. */
   setAlarm: (at: number) => Promise<void>;
   ownerOverride?: number;
+  /** Public address of the Worker (for the OwnTracks link). */
+  origin?: string;
 }
 
 export interface SavedPlace {
@@ -511,6 +513,10 @@ async function onIntent(intent: Intent, chatId: number, d: Deps): Promise<void> 
       await d.tg.send(chatId, gone ? `Больше не собираю на «${esc(short(gone.label))}».` : "Нет остановки с таким номером: <code>/track</code>");
       return;
     }
+    case "owntracks":
+      await ownTracksSetup(d, chatId, intent.action);
+      return;
+
     case "stats": {
       const rows = await d.obs.since(new Date(d.now() - 28 * 86_400_000).toISOString());
       const tracked = (await d.store.get<TrackedStop[]>("tracked")) ?? [];
@@ -558,6 +564,89 @@ async function runningWatches(d: Deps, now: number): Promise<[string, Watch][]> 
 }
 
 /**
+ * One live point (Telegram live location or OwnTracks) for every running watch: kept inside the
+ * watch only, matched to the vehicle's line, turned into alerts. Returns how many watches took it.
+ */
+async function livePoint(d: Deps, chatId: number, p: Pos, source: "telegram" | "owntracks"): Promise<number> {
+  const now = d.now();
+  const running = await runningWatches(d, now);
+  for (const [key, w] of running) {
+    if (!updatePosition(w, p)) continue;
+    if (!w.live) {
+      w.live = true;
+      await d.tg.send(
+        chatId,
+        [
+          source === "owntracks" ? "📍 <b>OwnTracks на связи — вижу, где вы.</b>" : "📍 <b>Вижу, где вы.</b>",
+          "Сверяю вас с линией и с самим транспортом: подскажу выходить по месту и замечу, если вы не сели или проехали остановку.",
+          "<i>Координаты нигде не сохраняю — стираю, как только поездка закончится.</i>",
+        ].join("\n"),
+      );
+    }
+    await sendAlerts(d, w, evaluateLocation(w, now));
+    await d.store.put(key, w);
+  }
+  return running.length;
+}
+
+/**
+ * OwnTracks (HTTP mode) posts points to /owntracks/<token>. Only the owner's token is accepted,
+ * and a point is used only while a trip is watched; otherwise it is dropped unread.
+ */
+export async function handleOwnTracks(token: string, body: string, d: Deps): Promise<number> {
+  const saved = await d.store.get<string>("owntracks");
+  if (!saved || !token || token !== saved) return 401;
+  const owner = d.ownerOverride ?? (await d.store.get<number>("owner"));
+  if (!owner || !body.trim()) return 200;
+  let m: any;
+  try {
+    m = JSON.parse(body);
+  } catch {
+    return 200;
+  }
+  if (m?._type !== "location" || typeof m.lat !== "number" || typeof m.lon !== "number") return 200;
+  const at = typeof m.tst === "number" ? Math.min(m.tst * 1000, d.now()) : d.now();
+  if (d.now() - at > 10 * 60_000) return 200; // an old point the phone queued offline
+  await livePoint(d, owner, { lat: m.lat, lon: m.lon, at, acc: typeof m.acc === "number" ? m.acc : undefined, kmh: typeof m.vel === "number" && m.vel >= 0 ? m.vel : undefined }, "owntracks");
+  return 200;
+}
+
+function newToken(): string {
+  const b = new Uint8Array(18);
+  crypto.getRandomValues(b);
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function ownTracksSetup(d: Deps, chatId: number, action: "show" | "new" | "off"): Promise<void> {
+  if (action === "off") {
+    await d.store.delete("owntracks");
+    await d.tg.send(chatId, "📍 OwnTracks отключён: ссылка больше не работает. Включить снова — <code>/owntracks</code>.");
+    return;
+  }
+  let token = await d.store.get<string>("owntracks");
+  if (!token || action === "new") {
+    token = newToken();
+    await d.store.put("owntracks", token);
+  }
+  const url = `${d.origin ?? "https://<адрес бота>"}/owntracks/${token}`;
+  await d.tg.send(
+    chatId,
+    [
+      "📍 <b>OwnTracks — геопозиция без Telegram</b>",
+      "Приложение само передаёт точки в фоне, а я использую их <b>только во время поездки, за которой слежу</b>. В остальное время точки выбрасываю не читая.",
+      "",
+      "1. Установите <b>OwnTracks</b> (Google Play / App Store, бесплатно).",
+      "2. Настройки → Подключение → Режим: <b>HTTP</b>.",
+      "3. Адрес (URL) — вставьте целиком:",
+      `<code>${esc(url)}</code>`,
+      "4. Режим слежения: <b>Move</b> на время поездки (точки каждые несколько секунд) или <b>Significant</b> — бережёт батарею.",
+      "",
+      "<i>Это ваш личный ключ — никому не пересылайте. Новый ключ: <code>/owntracks new</code>, отключить: <code>/owntracks off</code>.</i>",
+    ].join("\n"),
+  );
+}
+
+/**
  * A location from Telegram. A one-off point → "route from here". A live location (shared for
  * 15 min / 1 h / 8 h) arrives first as a message and then as edits; during a watched trip it
  * drives the get-off reminder and spots a missed vehicle or stop. Points are kept only inside
@@ -582,24 +671,8 @@ async function onLocation(loc: TgLocation, chatId: number, d: Deps, edited: bool
 
   if (live) {
     await d.store.put("lastLocation", { lat, lon, at: now } satisfies LastLocation);
-    const running = await runningWatches(d, now);
-    for (const [key, w] of running) {
-      updatePosition(w, { lat, lon, at: now, acc: loc.horizontal_accuracy });
-      if (!w.live) {
-        w.live = true;
-        await d.tg.send(
-          chatId,
-          [
-            "📍 <b>Вижу, где вы.</b>",
-            "Теперь подскажу выходить по тому, где вы на самом деле, и замечу, если вы не сели или проехали остановку.",
-            "<i>Координаты нигде не сохраняю — стираю, как только поездка закончится или вы выключите трансляцию.</i>",
-          ].join("\n"),
-        );
-      }
-      await sendAlerts(d, w, evaluateLocation(w, now));
-      await d.store.put(key, w);
-    }
-    if (running.length || edited) return;
+    const running = await livePoint(d, chatId, { lat, lon, at: now, acc: loc.horizontal_accuracy }, "telegram");
+    if (running || edited) return;
     // Live location without a trip: offer to plan one from here.
     const ps = Object.values(await places(d));
     await d.tg.send(
@@ -799,6 +872,10 @@ async function tickWatches(d: Deps, now: number): Promise<number> {
 /** Sends alerts; a cancelled vehicle, a missed change or a GPS guess comes with a ready Plan B. */
 async function sendAlerts(d: Deps, w: Watch, alerts: Alert[]): Promise<void> {
   for (const a of alerts) {
+    if (a.kind === "leave" && !w.live && !(await d.store.get<string>("owntracks"))) {
+      // Once per trip, at the moment it helps: live location makes the get-off reminder exact.
+      a.html += "\n📍 <i>Хотите, чтобы я вёл по геопозиции? Скрепка → Геопозиция → «Транслировать».</i>";
+    }
     const ok: Keyboard = a.guess ? [[{ text: "✅ Я еду, всё в порядке", callback_data: `ok:${w.id}` }]] : [];
     if (a.planB) {
       const b = await planB(d, w, a.planB);

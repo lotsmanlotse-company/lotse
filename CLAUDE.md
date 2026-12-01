@@ -26,7 +26,10 @@ Claude writes all code. Talk to the owner in Russian, plain words, short answers
   Formatters live in `cloud/src/format.ts` — new messages follow the same style.
 - **Live location** (1.12.2026): only during a watched trip; points live inside the watch and are
   wiped when sharing stops or the trip ends. GPS guesses («не сели», «проехали») always come with
-  Plan B from the current spot and a «✅ Я еду, всё в порядке» undo.
+  Plan B from the current spot and a «✅ Я еду, всё в порядке» undo. Sources: Telegram live location
+  and OwnTracks (`POST /owntracks/<owner token>`, `/owntracks` in the bot); points are matched to
+  the vehicle's line (`cloud/src/geo.ts`) and to where the vehicle is by live times. OwnTracks points
+  outside a watched trip are dropped unread.
 - **No invented data.** Times, lines, platforms come only from API answers, with source and time.
 - **Secrets never in the repo or chat.** Keys live in Claude Desktop extension settings (core)
   and GitHub Secrets → Worker secrets (cloud). The owner enters them; Claude never sees them.

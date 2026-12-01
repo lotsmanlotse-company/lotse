@@ -129,6 +129,7 @@ jobs:
             {"command":"stop","description":"Перестать следить"},
             {"command":"board","description":"Поезда DB: /board Leipzig Hbf"},
             {"command":"lift","description":"Лифты: /lift Leipzig Hbf"},
+            {"command":"owntracks","description":"Геопозиция через приложение OwnTracks"},
             {"command":"track","description":"Собирать опоздания остановки"},
             {"command":"stats","description":"Статистика опозданий"},
             {"command":"export","description":"Выгрузить данные (CSV)"}]}' > /dev/null
