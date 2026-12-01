@@ -117,10 +117,15 @@ const CUISINE: Record<string, string> = {
   noodle: "лапша",
 };
 
-/** Overpass servers, tried in order (the first is the main one, the others are public mirrors). */
-export const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
-/** The main server can take most of a minute when busy; the map's own dots show meanwhile. */
-const TIMEOUT_MS = [45_000, 25_000];
+/**
+ * Overpass servers of FOSSGIS (Germany), tried in order. Measured 1.12.2026 evening: ~36 s per query
+ * when busy, sometimes «at capacity» — so the map's own dots show at once and hours follow. Faster
+ * public mirrors exist abroad; Lotse does not send your position there.
+ */
+export const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://z.overpass-api.de/api/interpreter"];
+const TIMEOUT_MS = [45_000, 35_000];
+/** Answers are kept for a few hours: the same search again is instant and spares the servers. */
+const CACHE_MS = 6 * 3600_000;
 
 export interface OverpassElement {
   type: string;
@@ -195,7 +200,8 @@ export function rankPlaces(list: Place[]): Place[] {
 }
 
 export function overpassQuery(cat: Category, lat: number, lon: number, radiusM: number, limit = 80): string {
-  const area = `around:${Math.round(radiusM)},${lat.toFixed(5)},${lon.toFixed(5)}`;
+  // About 100 m precision is plenty for a circle of a kilometre — and says less about where you are.
+  const area = `around:${Math.round(radiusM)},${lat.toFixed(3)},${lon.toFixed(3)}`;
   return `[out:json][timeout:20];(${cat.select.split("{a}").join(area)});out center tags ${limit};`;
 }
 
@@ -208,12 +214,24 @@ export function detailsQuery(name: string, lat: number, lon: number): string {
 export type Fetcher = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
 
 export class PlaceSearch {
+  private cache = new Map<string, { at: number; els: OverpassElement[] }>();
+
   constructor(
     private ua: string,
     private fetcher: Fetcher = (u, i) => fetch(u, i) as any,
+    private now: () => number = () => Date.now(),
   ) {}
 
   async run(query: string): Promise<OverpassElement[]> {
+    const hit = this.cache.get(query);
+    if (hit && this.now() - hit.at < CACHE_MS) return hit.els;
+    const els = await this.fetchFresh(query);
+    this.cache.set(query, { at: this.now(), els });
+    if (this.cache.size > 60) this.cache.delete(this.cache.keys().next().value!);
+    return els;
+  }
+
+  private async fetchFresh(query: string): Promise<OverpassElement[]> {
     let last: unknown;
     for (const [i, ep] of OVERPASS.entries()) {
       try {

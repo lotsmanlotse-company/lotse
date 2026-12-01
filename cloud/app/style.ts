@@ -154,12 +154,13 @@ export function lotseStyle(dark = false, opts: { tiles?: string } = {}) {
     layout: { "text-field": NAME, "text-font": ["Noto Sans Regular"], "text-size": 11, "text-anchor": "top", "text-offset": [0, 0.6], "text-max-width": 8, "text-optional": true },
     paint: { "text-color": groupColor, "text-halo-color": c.halo, "text-halo-width": 1.4 },
   });
-  const placeLabel = (id: string, classes: string[], font: string[], size: unknown) => ({
+  const placeLabel = (id: string, classes: string[], font: string[], size: unknown, maxzoom: number) => ({
     id,
     type: "symbol",
     source: SRC,
     "source-layer": "place",
     minzoom: 5,
+    maxzoom,
     filter: ["match", ["get", "class"], classes, true, false],
     layout: { "text-field": NAME, "text-font": font, "text-size": size, "text-max-width": 8 },
     paint: { "text-color": c.text, "text-halo-color": c.halo, "text-halo-width": 1.5 },
@@ -301,7 +302,7 @@ export function lotseStyle(dark = false, opts: { tiles?: string } = {}) {
       },
       // Places to go: a coloured dot from street level (the better-known first), the name when you zoom in.
       placeDots("place-dot-top", 14, ["<=", ["get", "rank"], 15]),
-      placeDots("place-dot", 16, true),
+      placeDots("place-dot", 15.5, true),
       placeNames("place-name-top", 15, ["<=", ["get", "rank"], 15]),
       placeNames("place-name", 16.5, true),
       {
@@ -314,8 +315,9 @@ export function lotseStyle(dark = false, opts: { tiles?: string } = {}) {
         layout: { "text-field": NAME, "text-font": ["Noto Sans Italic"], "text-size": ["interpolate", ["linear"], ["zoom"], 11, 10, 15, 13], "text-transform": "uppercase", "text-letter-spacing": 0.08, "text-max-width": 9 },
         paint: { "text-color": c.textSoft, "text-halo-color": c.halo, "text-halo-width": 1.2 },
       },
-      placeLabel("place-label-city", ["city"], ["Noto Sans Bold"], ["interpolate", ["linear"], ["zoom"], 5, 12, 12, 20]),
-      placeLabel("place-label", ["town", "village"], ["Noto Sans Regular"], ["interpolate", ["linear"], ["zoom"], 7, 10, 12, ["match", ["get", "class"], "town", 15, 13]]),
+      // Town names step aside at street level, where they would sit on top of everything else.
+      placeLabel("place-label-city", ["city"], ["Noto Sans Bold"], ["interpolate", ["linear"], ["zoom"], 5, 12, 12, 20], 14),
+      placeLabel("place-label", ["town", "village"], ["Noto Sans Regular"], ["interpolate", ["linear"], ["zoom"], 7, 10, 12, ["match", ["get", "class"], "town", 15, 13]], 15),
     ],
   };
 }

@@ -34,7 +34,7 @@ test("recommendation order: open and near first, closed last", () => {
 
 test("Overpass queries", () => {
   const q = overpassQuery(CATEGORIES.find((c) => c.key === "culture")!, 51.3397, 12.3731, 1200);
-  assert.match(q, /^\[out:json\]\[timeout:20\];\(nwr\["amenity"~"\^\(theatre\|arts_centre\|concert_hall\)\$"\]\["name"\]\(around:1200,51\.33970,12\.37310\);nwr\["tourism"/);
+  assert.match(q, /^\[out:json\]\[timeout:20\];\(nwr\["amenity"~"\^\(theatre\|arts_centre\|concert_hall\)\$"\]\["name"\]\(around:1200,51\.340,12\.373\);nwr\["tourism"/);
   assert.match(q, /out center tags 80;$/);
   assert.match(detailsQuery('Café "Riquet"', 51.34, 12.37), /\["name"="Café \\"Riquet\\""\]\(around:60,51\.34000,12\.37000\)/);
 });
@@ -42,9 +42,9 @@ test("Overpass queries", () => {
 test("search falls back to the mirror and widens the circle when there are few results", async () => {
   const calls: string[] = [];
   const s = new PlaceSearch("Lotse/test", async (url, init) => {
-    calls.push(`${url.includes("kumi") ? "mirror" : "main"} ${decodeURIComponent(init.body).match(/around:(\d+)/)?.[1]}`);
-    if (!url.includes("kumi")) return { ok: false, status: 504, json: async () => ({}) };
-    const around = decodeURIComponent(init.body).includes("around:1200");
+    calls.push(`${url.includes("//z.") ? "mirror" : "main"} ${decodeURIComponent(init.body).match(/around:(\d+)/)?.[1]}`);
+    if (!url.includes("//z.")) return { ok: false, status: 504, json: async () => ({}) };
+    const around = decodeURIComponent(init.body).includes("around:1200,");
     return { ok: true, status: 200, json: async () => ({ elements: around ? [] : [{ type: "node", id: 9, lat: 51.35, lon: 12.38, tags: { amenity: "cinema", name: "Passage Kinos", opening_hours: "Mo-Su 14:00-23:30" } }] }) };
   });
   const r = await s.near(CATEGORIES.find((c) => c.key === "cinema")!, MARKT, NOW);
@@ -69,4 +69,16 @@ test("instant results from the map's own dots: kind filter, sushi by name, no du
   assert.equal(coffee[0].open, undefined, "no hours from tiles");
   const sushi = fromTiles(feats, CATEGORIES.find((c) => c.key === "sushi")!, MARKT);
   assert.deepEqual(sushi.map((p) => p.name), ["Sakura Sushi"]);
+});
+
+test("the same search again comes from the cache", async () => {
+  let n = 0;
+  const s = new PlaceSearch("Lotse/test", async () => {
+    n++;
+    return { ok: true, status: 200, json: async () => ({ elements: [{ type: "node", id: 1, lat: 51.34, lon: 12.37, tags: { amenity: "cafe", name: "A" } }, { type: "node", id: 2, lat: 51.341, lon: 12.371, tags: { amenity: "cafe", name: "B" } }, { type: "node", id: 3, lat: 51.342, lon: 12.372, tags: { amenity: "cafe", name: "C" } }, { type: "node", id: 4, lat: 51.343, lon: 12.373, tags: { amenity: "cafe", name: "D" } }, { type: "node", id: 5, lat: 51.344, lon: 12.374, tags: { amenity: "cafe", name: "E" } }] }) };
+  });
+  const cat = CATEGORIES.find((c) => c.key === "coffee")!;
+  await s.near(cat, MARKT, NOW);
+  await s.near(cat, { lat: MARKT.lat + 0.0001, lon: MARKT.lon }, NOW);
+  assert.equal(n, 1);
 });
