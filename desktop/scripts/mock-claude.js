@@ -6,7 +6,7 @@
   const mcp = {
     async callTool(_s, tool, input) {
       log.push([tool, input]);
-      if (tool === "lotse_about") return { payload: { version: "0.3.0", settings: { db_keys: "заданы" } } };
+      if (tool === "lotse_about") return { payload: { version: cfg.core || "0.4.0", settings: { db_keys: "заданы" } } };
       if (tool === "plan_trip") return { payload: await window.__plan() };
       if (tool === "trip_status") {
         const p = await window.__plan();

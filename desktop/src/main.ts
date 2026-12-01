@@ -13,7 +13,7 @@ import { makeShell, SHORTCUT, type Shell } from "./shell.js";
 import { DEFAULT_PROFILE, effectiveKmh, makeStore, stats, type Profile, type Store } from "./store.js";
 import { alerts, arrival, due, findPlanB, handoffLink, journalEntry, leaveAt, newTrip, phase, plain, refresh, switchTo, type Trip } from "./trip.js";
 import { ago, countdown, delayClass, delayText, minutesUntil } from "./fmt.js";
-import { MapView } from "./mapview.js";
+import { MAP_CORE, MapView } from "./mapview.js";
 import { mapLegs } from "../../cloud/src/watch.js";
 import type { MotisItinerary } from "../../core/src/transitous.js";
 
@@ -131,6 +131,8 @@ const mapView = new MapView($("mapbox"), $("mappanel"), {
   },
   startOption: (i) => startTrip(i),
   note: (text) => alertNote(text),
+  core: () => ({ state: S.core.state, version: S.core.version }),
+  recheck: () => checkCore(),
 });
 
 // ---------- banners ----------
@@ -139,6 +141,8 @@ function renderBanners() {
   const out: HTMLElement[] = [];
   if (S.core.state === "none")
     out.push(h("div", { class: "banner", role: "alert" }, h("p", { text: ERROR_COPY.no_host }), h("button", { class: "btn small", type: "button", onclick: checkCore }, "Проверить снова")));
+  if (S.core.state === "ok" && olderThan(S.core.version, MAP_CORE))
+    out.push(h("div", { class: "banner" }, h("p", { text: `Для карты обновите расширение Lotse до ${MAP_CORE} (сейчас ${S.core.version}): файл lotse.mcpb → Claude → Настройки → Расширения → «Установить расширение», затем перезапустите Claude.` })));
   if (S.core.state === "old") out.push(h("div", { class: "banner", role: "alert" }, h("p", { text: `${ERROR_COPY.old_core} Сейчас установлена ${S.core.version}.` })));
   const p = S.perms;
   const ask = ["notifications", "menu-bar", "shortcuts"].filter((k) => p[k] === "prompt");
@@ -178,6 +182,7 @@ async function checkCore() {
   }
   renderCoreChip();
   renderBanners();
+  if (view() === "map") mapView.open();
 }
 
 function renderCoreChip() {

@@ -51,13 +51,13 @@ const port = (server.address() as any).port;
 
 const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 
-async function run(name: string, installed: boolean, width: number, height: number, mini = false) {
+async function run(name: string, installed: boolean, width: number, height: number, mini = false, core?: string) {
   const page = await browser.newPage({ viewport: { width, height } });
   const errors: string[] = [];
   page.on("pageerror", (e: Error) => errors.push(e.message));
   page.on("console", (m: any) => m.type() === "error" && errors.push(m.text()));
   await page.exposeFunction("__plan", () => payloadPlan);
-  await page.addInitScript({ content: `window.__cfg = ${JSON.stringify({ installed, mini })};` });
+  await page.addInitScript({ content: `window.__cfg = ${JSON.stringify({ installed, mini, core })};` });
   await page.addInitScript({ content: readFileSync(new URL("./mock-claude.js", import.meta.url), "utf8") });
   await page.route("https://unpkg.com/**", (route: any) => route.fulfill({ contentType: "text/javascript", body: readFileSync("/tmp/ml/node_modules/maplibre-gl/dist/maplibre-gl.js") }));
   await page.goto(`http://localhost:${port}/`);
@@ -154,7 +154,13 @@ const shot = (page: any, name: string) => page.screenshot({ path: join(dist, "sh
   await m.page.waitForTimeout(800);
   await shot(m.page, "13-map-pick");
   console.log("map calls:", JSON.stringify((await m.page.evaluate(() => (window as any).__log.map((x: any) => x[0]))).filter((x: string) => x !== "trip_status").slice(-6)));
-  console.log("other errors:", narrow.errors, mini.errors, dark.errors, m.errors);
+  const old = await run("oldcore", false, 1100, 700, false, "0.3.0");
+  await old.page.goto(`http://localhost:${port}/#map`);
+  await old.page.reload();
+  await old.page.waitForTimeout(1200);
+  await shot(old.page, "14-map-old-core");
+  console.log("old core message:", await old.page.textContent(".mapmsg").catch(() => "none"));
+  console.log("other errors:", narrow.errors, mini.errors, dark.errors, m.errors, old.errors);
 }
 await browser.close();
 server.close();

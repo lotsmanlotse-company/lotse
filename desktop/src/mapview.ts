@@ -4,7 +4,7 @@
 import { LotseMap, STYLE_DARK, STYLE_LIGHT, type MapData, type MapLegView, type Pick } from "../../cloud/app/map.js";
 import { createWatch, mapLegs } from "../../cloud/src/watch.js";
 import type { MotisItinerary } from "../../core/src/transitous.js";
-import type { Lotse } from "./lotse.js";
+import { olderThan, type Lotse } from "./lotse.js";
 import type { SavedPlace } from "./query.js";
 
 declare const maplibregl: any;
@@ -22,7 +22,12 @@ export interface MapCtx {
   deletePlace(key: string): Promise<void>;
   startOption(i: number): void;
   note(text: string): void;
+  /** Lotse Core as last checked: the map needs 0.4.0 (map_fetch, reverse_geocode). */
+  core(): { state: "checking" | "ok" | "old" | "none"; version: string };
+  recheck(): Promise<void>;
 }
+
+export const MAP_CORE = "0.4.0";
 
 type Kid = Node | string | null | undefined | false;
 function h(tag: string, attrs: Record<string, unknown> = {}, ...kids: Kid[]): HTMLElement {
@@ -78,8 +83,45 @@ export class MapView {
     private ctx: MapCtx,
   ) {}
 
+  /** A plain message over the map: why it is empty and what fixes it. */
+  private message(text: string | undefined, retry = false) {
+    const wrap = this.box.parentElement!;
+    wrap.querySelector(".mapmsg")?.remove();
+    if (!text) return;
+    wrap.append(
+      h(
+        "div",
+        { class: "mapmsg", role: "alert" },
+        h("p", {}, text),
+        retry
+          ? h(
+              "button",
+              {
+                class: "btn small",
+                type: "button",
+                onclick: async () => {
+                  await this.ctx.recheck();
+                  this.open();
+                },
+              },
+              "Проверить снова",
+            )
+          : null,
+      ),
+    );
+  }
+
   /** Called when the «Карта» view opens. */
   async open() {
+    const core = this.ctx.core();
+    if (core.state === "checking") return; // opened again once the check is done
+    if (core.state === "none") return this.message("Карта берёт данные через Lotse Core, а он сейчас не отвечает. Откройте Lotse Desktop в приложении Claude на компьютере с расширением Lotse.", true);
+    if (olderThan(core.version, MAP_CORE))
+      return this.message(
+        `Карте нужно расширение Lotse ${MAP_CORE}, а установлено ${core.version || "старое"}. Установите файл lotse.mcpb: Claude → Настройки → Расширения → Расширенные настройки → «Установить расширение», затем перезапустите Claude.`,
+        true,
+      );
+    this.message(undefined);
     if (!this.map) {
       try {
         await loadMapLibre();
@@ -108,9 +150,13 @@ export class MapView {
       this.map.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-left");
       // The view may be hidden while the map is made, or the window resized: keep the canvas in step.
       new ResizeObserver(() => this.map?.map.resize()).observe(this.box);
+      let shown = false;
       this.map.map.on("error", (e: any) => {
+        // A failed tile now and then is normal; a map without its style stays empty — say why.
+        if (shown || this.map?.map.isStyleLoaded()) return;
+        shown = true;
         const msg = String(e?.error?.message ?? "");
-        if (/map_fetch|server_not_connected|not_in_manifest|unknown tool/i.test(msg)) this.ctx.note("Для карты нужно расширение Lotse 0.4.0 — установите новый файл lotse.mcpb.");
+        this.message(`Карта не загрузилась${msg ? `: ${msg}` : ""}. Проверьте интернет и что расширение Lotse ${MAP_CORE} включено.`, true);
       });
     }
     requestAnimationFrame(() => this.map?.map.resize());
