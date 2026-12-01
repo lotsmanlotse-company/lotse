@@ -68,16 +68,22 @@ export function MapScreen({ goTrip }: { goTrip: () => void }) {
   const geo = toGeoJSON(data, pick && !pick.place ? { lat: pick.lat, lon: pick.lon } : undefined);
   const layers = useMemo(() => layerSpecs({ dark: t.dark, me: false }), [t.dark]);
 
-  // Show the trip (or the previewed route) once each time it changes.
+  // Show the trip (or the previewed route) once each time it changes — and once the map has
+  // loaded, since a camera move sent before that is lost.
   const key = e.trip ? `trip:${e.trip.id}:${e.trip.watch.legs.length}` : e.preview ? `preview:${e.preview.startTime}` : "";
-  useEffect(() => {
-    if (!key || fitted.current === key) return;
+  const [loaded, setLoaded] = useState(false);
+  const padding = { top: insets.top + 90, bottom: 260, left: 40, right: 40 };
+  const bounds = (() => {
     const b = boundsOf({ ...data, me: undefined });
-    if (!b) return;
+    return b ? ([b[0][0], b[0][1], b[1][0], b[1][1]] as [number, number, number, number]) : undefined;
+  })();
+  const [initial] = useState(() => (bounds ? { bounds, padding } : { center: LEIPZIG, zoom: 12 }));
+  useEffect(() => {
+    if (!loaded || !key || fitted.current === key || !bounds) return;
     fitted.current = key;
     setFollow(undefined);
-    setTimeout(() => cam.current?.fitBounds([b[0][0], b[0][1], b[1][0], b[1][1]], { padding: { top: insets.top + 90, bottom: 260, left: 40, right: 40 }, duration: 600 }), 300);
-  }, [key]);
+    cam.current?.fitBounds(bounds, { padding, duration: 600 });
+  }, [key, loaded]);
 
   const onPress = async (lngLat: [number, number], features?: GeoJSON.Feature[]) => {
     setSaving(false);
@@ -126,10 +132,11 @@ export function MapScreen({ goTrip }: { goTrip: () => void }) {
         compass
         compassPosition={{ top: insets.top + 70, right: 14 }}
         touchPitch={false}
+        onDidFinishLoadingMap={() => setLoaded(true)}
         onPress={(ev) => void onPress(ev.nativeEvent.lngLat as [number, number], (ev.nativeEvent as any).features)}
         onLongPress={(ev) => void onPress(ev.nativeEvent.lngLat as [number, number])}
       >
-        <Camera ref={cam} initialViewState={{ center: LEIPZIG, zoom: 12 }} trackUserLocation={follow} onTrackUserLocationChange={(ev) => setFollow(ev.nativeEvent.trackUserLocation ?? undefined)} />
+        <Camera ref={cam} initialViewState={initial as any} trackUserLocation={follow} onTrackUserLocationChange={(ev) => setFollow(ev.nativeEvent.trackUserLocation ?? undefined)} />
         {LAYER_SOURCES.filter((id) => id !== "me").map((id) => (
           <GeoJSONSource key={id} id={`lotse-${id}`} data={(geo as any)[id]}>
             {layers
