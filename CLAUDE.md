@@ -24,6 +24,9 @@ Claude writes all code. Talk to the owner in Russian, plain words, short answers
   change at risk the bot finds a «План Б» itself and offers «👁 Следить за Планом Б». Never contradict
   between messages (no "успеваете" while a change is at risk).
   Formatters live in `cloud/src/format.ts` — new messages follow the same style.
+- **Live location** (1.12.2026): only during a watched trip; points live inside the watch and are
+  wiped when sharing stops or the trip ends. GPS guesses («не сели», «проехали») always come with
+  Plan B from the current spot and a «✅ Я еду, всё в порядке» undo.
 - **No invented data.** Times, lines, platforms come only from API answers, with source and time.
 - **Secrets never in the repo or chat.** Keys live in Claude Desktop extension settings (core)
   and GitHub Secrets → Worker secrets (cloud). The owner enters them; Claude never sees them.
