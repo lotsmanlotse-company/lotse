@@ -1,0 +1,19 @@
+{
+  "name": "lotse-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lotse Desktop: the computer app (a Claude artifact installed as a desktop app)",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "ui": "node scripts/ui-check.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

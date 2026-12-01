@@ -9,7 +9,7 @@ import { berlinDate, clock, parseUserTime } from "../../core/src/time.js";
 import { mapItinerary, type MotisItinerary, type Transitous } from "../../core/src/transitous.js";
 import { HELP, matchSavedKey, parseIntent, type Filter, type Intent } from "./commands.js";
 import { CATEGORIES, categoryOfMode, CATEGORY_ORDER, describeFilter, isCategory, modesFor, type Category } from "../../core/src/modes.js";
-import { changesText, formatBoard, formatDepartures, formatLifts, formatRoute, icon, leaveLine, status } from "./format.js";
+import { changesText, formatBoard, formatDepartures, formatLifts, formatPlanB, formatRoute, icon, leaveLine, status } from "./format.js";
 import { formatStats, inActiveHours, plural, MAX_TRACKED, nextSample, obsFromStopTimes, SAMPLE_EVERY_MS, toCsv, type Obs, type ObsStore, type TrackedStop } from "./obs.js";
 import { describePatrol, dueRun, nextFire, parsePatrol, type Patrol, type PatrolEnd } from "./patrol.js";
 import { esc, type Keyboard, type TgMessage, type TgUpdate } from "./telegram.js";
@@ -304,6 +304,33 @@ async function onIntent(intent: Intent, chatId: number, d: Deps): Promise<void> 
     case "help":
       await d.tg.send(chatId, HELP);
       return;
+
+    case "handoff": {
+      // The same trip, chosen on the computer: re-plan it here and watch it on the phone.
+      await d.tg.typing(chatId);
+      const res = await d.tr.plan({ from: intent.from, to: intent.to, time: new Date(intent.at - 60_000), walkingSpeedKmh: d.cfg.walkingSpeedKmh, transferBufferMin: d.cfg.transferBufferMin, maxResults: 4 });
+      const same = res.itineraries.find((x) => Math.abs(new Date(x.startTime).getTime() - intent.at) <= 3 * 60_000);
+      const it = same ?? pickOption(res.itineraries, intent.at, false);
+      if (!it) {
+        await d.tg.send(chatId, "😕 Не нашёл эту поездку. Постройте маршрут здесь — например, <code>Hbf → Messe</code>.");
+        return;
+      }
+      const w = await startWatch(d, it, chatId, "Поездка с компьютера", intent.to);
+      if (!w) {
+        await d.tg.send(chatId, "Тут только пешком — следить не за чем.");
+        return;
+      }
+      await d.tg.send(
+        chatId,
+        [
+          `👁 <b>Слежу за поездкой с компьютера</b> · ${describeWatch(w)}`,
+          same ? "Это та же поездка, что в Lotse Desktop." : "Ровно ту же поездку не нашёл — взял ближайшую по времени.",
+          "Напишу, когда пора выходить, и если что-то изменится.",
+        ].join("\n"),
+        [[{ text: "✖️ Не следить", callback_data: `unw:${w.id}` }]],
+      );
+      return;
+    }
     case "unknown":
       await d.tg.send(chatId, `Не понял «${esc(intent.text)}».\n\n${HELP}`);
       return;
@@ -798,22 +825,12 @@ async function planB(d: Deps, w: Watch, req: NonNullable<Alert["planB"]>): Promi
     const at = new Date(req.at).getTime();
     const it = res.itineraries.find((x) => new Date(x.startTime).getTime() >= at - 60_000) ?? res.itineraries[0];
     if (!it) return { html: "👉 Другого пути сейчас не вижу. Нажмите «🔁 Другие варианты» через пару минут — проверю снова.", kb: [[more]] };
-    const m = mapItinerary(it, new Date(d.now()));
-    const legs = m.legs as Record<string, any>[];
-    const first = legs.find((l) => l.mode !== "WALK");
     const lastLeg = w.legs[w.legs.length - 1];
-    const later = lastLeg ? Math.round((new Date(it.endTime).getTime() - new Date(lastLeg.schedArr).getTime()) / 60_000) : 0;
+    const b = formatPlanB(it, lastLeg?.schedArr, d.now());
     const pid = d.newId();
     await d.store.put(`plan:${pid}`, { itineraries: [it], title: w.title, toPlace: w.toPlace, savedAt: d.now() } satisfies SavedPlan);
-    const how = first
-      ? `${icon(first.mode)} <b>${esc(first.line)} → ${esc(first.headsign ?? "")}</b> в <b>${esc(first.departure.expected ?? first.departure.planned)}</b> с ${esc(short(first.from))}${first.from_platform ? `, ${esc(first.from_platform)}` : ""}${m.changes ? ` · ${changesText(m.changes)}` : ""}`
-      : `пешком ${m.duration_min} мин`;
     return {
-      html: [
-        `👉 <b>План Б:</b> ${how}`,
-        `🏁 Тогда приедете в <b>${esc(m.arrive)}</b>${later > 0 ? ` — на ${later} мин позже, чем планировали` : ""}.`,
-        "Нажмите «👁 Следить за Планом Б» — и я буду вести вас по нему.",
-      ].join("\n"),
+      html: [b.html, "Нажмите «👁 Следить за Планом Б» — и я буду вести вас по нему."].join("\n"),
       kb: [[{ text: "👁 Следить за Планом Б", callback_data: `sw:${pid}:${w.id}` }], [more]],
     };
   } catch {

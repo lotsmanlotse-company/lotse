@@ -14,6 +14,7 @@ function filterOf(include: Category[], exclude: Category[]): Filter {
 
 export type Intent =
   | { kind: "start" }
+  | { kind: "handoff"; from: string; to: string; at: number }
   | { kind: "help" }
   | ({ kind: "route"; from: string; to: string; time?: string; arriveBy?: boolean; tomorrow?: boolean } & Filter)
   | ({ kind: "goto"; target: string; time?: string; arriveBy?: boolean; tomorrow?: boolean } & Filter)
@@ -98,6 +99,12 @@ function takeTime(body: string): { body: string; time?: string; arriveBy?: boole
 export function parseIntent(raw: string): Intent {
   const text = raw.trim().replace(/\s+/g, " ");
   if (!text) return { kind: "help" };
+  // Lotse Desktop hands a trip over: /start w<fromLat×1e5>_<fromLon>_<toLat>_<toLon>_<start minute>.
+  const ho = /^\/start(?:@\w+)?\s+w(\d{6,8})_(\d{6,8})_(\d{6,8})_(\d{6,8})_(\d{7,9})$/i.exec(text);
+  if (ho) {
+    const c = (a: string, b: string) => `${(Number(a) / 1e5).toFixed(5)},${(Number(b) / 1e5).toFixed(5)}`;
+    return { kind: "handoff", from: c(ho[1], ho[2]), to: c(ho[3], ho[4]), at: Number(ho[5]) * 60_000 };
+  }
   if (/^\/start\b/i.test(text)) return { kind: "start" };
   if (/^\/?(help|помощь|\?)$/i.test(text)) return { kind: "help" };
   if (/^\/?(watching|слежу|слежка)$/i.test(text)) return { kind: "watching" };

@@ -80,6 +80,19 @@ function minutesFrom(iso: string, now: number): number {
   return Math.round((new Date(iso).getTime() - now) / 60_000);
 }
 
+/** When to leave: the walk to the first stop plus 2 minutes of reserve before the first vehicle —
+ *  the same moment the watch later says «🚶 Пора идти». Only walking → the itinerary's start. */
+export function leaveTime(it: MotisItinerary): string {
+  let walk = 0;
+  for (const l of it.legs) {
+    if (l.mode !== "WALK" && l.mode !== "BIKE" && l.mode !== "CAR") {
+      return new Date(new Date(l.startTime).getTime() - (Math.round(walk / 60) + 2) * 60_000).toISOString();
+    }
+    walk += l.duration;
+  }
+  return it.startTime;
+}
+
 /** The first line of a route: what to do and when. */
 export function leaveLine(iso: string, now: number): string {
   const m = minutesFrom(iso, now);
@@ -113,7 +126,7 @@ export function formatRoute(its: MotisItinerary[], fromLabel: string, toLabel: s
   const transit = legs.filter((l) => l.mode !== "WALK");
   const first = transit[0];
   const walk0 = legs[0]?.mode === "WALK" ? legs[0].minutes : 0;
-  const out = [head, "", leaveLine(best.startTime, now)];
+  const out = [head, "", leaveLine(leaveTime(best), now)];
 
   if (first) {
     if (first.cancelled) out.push(`❌ <b>${esc(first.line)} → ${esc(first.headsign ?? "")} отменён</b>`);
@@ -156,6 +169,21 @@ export function formatRoute(its: MotisItinerary[], fromLabel: string, toLabel: s
   }
   out.push("", sourceLine(source));
   return out.join("\n");
+}
+
+// ---------- plan B ----------
+
+/** «👉 План Б: 🚋 16 → Messe в 08:20 с Hbf · 1 пересадка» + arrival, compared with the plan. */
+export function formatPlanB(it: MotisItinerary, plannedArr: string | undefined, now: number): { how: string; arrive: string; later: number; html: string } {
+  const m = mapItinerary(it, new Date(now));
+  const legs = m.legs as Leg[];
+  const first = legs.find((l) => l.mode !== "WALK");
+  const later = plannedArr ? Math.round((new Date(it.endTime).getTime() - new Date(plannedArr).getTime()) / 60_000) : 0;
+  const how = first
+    ? `${icon(first.mode)} <b>${esc(first.line)} → ${esc(first.headsign ?? "")}</b> в <b>${esc(first.departure.expected ?? first.departure.planned)}</b> с ${esc(short(first.from))}${first.from_platform ? `, ${esc(first.from_platform)}` : ""}${m.changes ? ` · ${changesText(m.changes)}` : ""}`
+    : `пешком ${m.duration_min} мин`;
+  const html = [`👉 <b>План Б:</b> ${how}`, `🏁 Тогда приедете в <b>${esc(m.arrive)}</b>${later > 0 ? ` — на ${later} мин позже, чем планировали` : ""}.`].join("\n");
+  return { how, arrive: m.arrive ?? "", later, html };
 }
 
 // ---------- departures ----------

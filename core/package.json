@@ -1,6 +1,6 @@
 {
   "name": "lotse-core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Lotse Core: local MCP server for public transport in Germany (Leipzig pilot)",
   "license": "MIT",

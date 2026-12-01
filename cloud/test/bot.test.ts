@@ -83,7 +83,8 @@ test("route message: action first, vehicle, arrival, details folded, HTML escape
   const msg = formatRoute([...p.itineraries, ...p2.itineraries], "Leipzig Hbf", "Leipzig, Connewitzer <Kreuz>", now, "Transitous · 20:55");
   const lines = msg.split("\n");
   assert.equal(lines[0], "🧭 <b>Leipzig Hbf → Connewitzer &lt;Kreuz&gt;</b>");
-  assert.equal(lines[2], "🚶 <b>Выходите через 9 мин</b> · в 21:04");
+  // Leave = walk to the stop + 2 min reserve before the tram — the same moment the watch says «Пора идти».
+  assert.equal(lines[2], "🚶 <b>Выходите через 7 мин</b> · в 21:02");
   assert.equal(lines[3], "🚋 <b>11 → Markkleeberg-Ost</b> в <b>21:09</b>  🟡 +1 мин");
   assert.equal(lines[4], "📍 Hauptbahnhof · 5 мин пешком");
   assert.equal(lines[5], "🏁 Приедете в <b>21:25</b> · 21 мин в пути");
@@ -92,7 +93,7 @@ test("route message: action first, vehicle, arrival, details folded, HTML escape
   assert.match(msg, /<a href="https:\/\/transitous.org\/sources\/">Transitous<\/a> · 20:55/);
   assert.equal(when({ planned: "21:30" }, true), "<s>21:30</s>");
   const far = formatRoute(p.itineraries, "A", "B", new Date("2026-11-30T12:00:00Z").getTime(), "x");
-  assert.match(far, /🚶 <b>Выход в 21:04<\/b>/);
+  assert.match(far, /🚶 <b>Выход в 21:02<\/b>/);
   const changes = formatRoute(p2.itineraries, "A", "B", new Date("2026-11-30T20:00:00Z").getTime(), "x");
   assert.match(changes, /🔁 2 пересадки · запас от <b>6 мин<\/b>/);
 });
@@ -729,4 +730,20 @@ test("live location: riding on after a change is not «проехали»", () =
   updatePosition(w, { ...along(a, b, 0.15), at: T("2026-11-30T20:41:00Z") });
   assert.deepEqual(evaluateLocation(w, T("2026-11-30T20:41:10Z")), []);
   assert.equal(w.offPlan, undefined);
+});
+
+test("bot: a trip handed over from Lotse Desktop is re-planned and watched", async () => {
+  const h = harness(T("2026-11-30T19:00:00Z"));
+  await handleUpdate(msg(42, "/start"), h.d);
+  // Desktop link: from 51.30170,12.30480 to 51.34460,12.38110, start 21:14 Berlin.
+  const minute = T("2026-11-30T20:14:00Z") / 60_000;
+  assert.deepEqual(parseIntent(`/start w5130170_1230480_5134460_1238110_${minute}`), { kind: "handoff", from: "51.30170,12.30480", to: "51.34460,12.38110", at: minute * 60_000 });
+  await handleUpdate(msg(42, `/start w5130170_1230480_5134460_1238110_${minute}`), h.d);
+  const m = h.sent.at(-1)!;
+  assert.match(m.html, /👁 <b>Слежу за поездкой с компьютера<\/b> · Поездка с компьютера: 🚌 <b>65<\/b>/);
+  assert.match(m.html, /Это та же поездка/);
+  const plan = new URL(h.urls.find((u) => u.includes("/api/v6/plan"))!);
+  assert.equal(plan.searchParams.get("fromPlace"), "51.30170,12.30480");
+  assert.equal((await h.d.store.list("watch:")).size, 1);
+  assert.deepEqual(parseIntent("/start"), { kind: "start" });
 });

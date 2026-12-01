@@ -39,12 +39,21 @@ Claude writes all code. Talk to the owner in Russian, plain words, short answers
 - `cloud/` — Telegram bot @lotse_lotsman_bot on Cloudflare (Worker + Durable Object `LotseBot`,
   alarms for watching, patrols and delay sampling; SQLite table `obs`). Reuses `core/src`.
   `npm test`; local end-to-end: `cloud/test/e2e/README.md`.
+- `desktop/` — Lotse Desktop (stage 1): a Claude artifact installed as a desktop app
+  (https://claude.ai/artifact/UjgFXsVy1hdq8SCmVKH1aF, slug e09c2bd2-14e8-40ed-94e1-718eb0158828).
+  Talks to Lotse Core through the `mcp` capability as `host:Lotse` (needs Core ≥ 0.3.0); reuses
+  `cloud/src/watch.ts`, `format.ts`, `commands.ts`. `npm test`, `npm run build` → publish
+  `dist/index.html` + `dist/app.js` with publish_files (patch); `npx tsx scripts/ui-check.ts` for screenshots.
+  Capabilities: mcp (host:Lotse), db (owner-only), sample, tts, dictation, desktop. Docs: `docs/DESKTOP.md`.
 - `.github/workflows/cloud.yml` deploys on push to main (needs GitHub secrets
   `CLOUDFLARE_API_TOKEN`, `TELEGRAM_BOT_TOKEN`, `DB_CLIENT_ID`, `DB_API_KEY`).
 - Plan document (Claude Doc): https://claude.ai/artifact/4v2xAm2WnkkDDZnMWceHWz
 
-## Roadmap status (30.11.2026)
+## Roadmap status (1.12.2026)
 
 Stage 0 (Core) done · Stage 3 (Telegram bot) done early, plus places, morning patrol,
-delay collection · next: stage 2 (probabilities from collected data, ~3–4 weeks of data),
-stage 1 (Lotse Desktop), stage 4 (stations), stage 5 (Android), then multi-user for friends.
+delay collection, live location · Stage 1 (Lotse Desktop) built 1.12.2026, closes after 10 real
+trips with all signals on time (owner tests) · next: stage 2 (probabilities, ~3–4 weeks of data
+from 30.11), stage 4 (stations), stage 5 (Android), then multi-user for friends.
+- Leave time is one rule everywhere: walk to the first stop + 2 min before the first vehicle
+  (`leaveTime` in `cloud/src/format.ts`).

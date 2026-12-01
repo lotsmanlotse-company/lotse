@@ -26,6 +26,15 @@ setFetch(async (url, init) => {
   if (u.pathname === "/api/v1/geocode") return new Response(fx("geocode-hbf.json"), { status: 200 });
   if (u.pathname === "/api/v6/plan") return new Response(fx("plan-two-changes.json"), { status: 200 });
   if (u.pathname === "/api/v6/stoptimes") return new Response(fx("stoptimes-hbf.json"), { status: 200 });
+  if (u.pathname === "/api/v6/trip") {
+    // A /trip answer built from the recorded plan: tram 1, 3 minutes late.
+    const leg = JSON.parse(fx("plan-two-changes.json")).itineraries[0].legs.find((l: any) => l.routeShortName === "1");
+    const late = (iso: string) => new Date(new Date(iso).getTime() + 3 * 60000).toISOString();
+    leg.from.departure = late(leg.startTime);
+    leg.to.arrival = late(leg.endTime);
+    leg.legGeometry = { points: "xxxx", precision: 6, length: 2 };
+    return new Response(JSON.stringify({ duration: leg.duration, startTime: leg.startTime, endTime: leg.endTime, transfers: 0, legs: [leg] }), { status: 200 });
+  }
   if (u.pathname.endsWith("/open-boards/v1/departures")) return new Response(fx("openboards-synthetic.json"), { status: 200 });
   if (u.pathname.endsWith("/fasta/v2/facilities")) return new Response("[]", { status: 200 });
   return new Response("not found", { status: 404 });
@@ -34,7 +43,7 @@ setFetch(async (url, init) => {
 test("lists the six tools with read-only hints", async () => {
   const client = await connect();
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((t) => t.name).sort(), ["departures", "elevators", "find_place", "lotse_about", "plan_trip", "station_board"]);
+  assert.deepEqual(tools.map((t) => t.name).sort(), ["departures", "elevators", "find_place", "lotse_about", "plan_trip", "station_board", "trip_status"]);
   assert.ok(tools.every((t) => t.annotations?.readOnlyHint === true));
   assert.match(client.getInstructions() ?? "", /только из инструментов Lotse/);
 });
@@ -54,6 +63,31 @@ test("plan_trip resolves places, sends User-Agent, returns slack and source", as
   assert.equal(pu.searchParams.get("toPlace"), "at-Railway-Current-Reference-Data-2026_de:14713:8010205:4:13");
   assert.equal(pu.searchParams.get("pedestrianSpeed"), "1.67");
   assert.match((plan.init?.headers as Record<string, string>)["User-Agent"], /^Lotse\//);
+});
+
+test("plan_trip raw: MOTIS itineraries without geometry, place coordinates", async () => {
+  const client = await connect();
+  const r: any = await client.callTool({ name: "plan_trip", arguments: { from: "51.3017,12.3048", to: "Leipzig Hbf", raw: true } });
+  const out = JSON.parse(r.content[0].text);
+  assert.equal(out.raw_itineraries.length, out.options.length);
+  const legs = out.raw_itineraries[0].legs;
+  assert.ok(legs.some((l: any) => l.mode === "BUS" && l.from.lat > 51));
+  assert.ok(legs.every((l: any) => !("legGeometry" in l)));
+  assert.equal(out.from.lat, 51.3017);
+  const plain: any = await client.callTool({ name: "plan_trip", arguments: { from: "51.3017,12.3048", to: "Leipzig Hbf" } });
+  assert.equal(JSON.parse(plain.content[0].text).raw_itineraries, undefined);
+});
+
+test("trip_status: live times per stop and the raw trip", async () => {
+  const client = await connect();
+  const r: any = await client.callTool({ name: "trip_status", arguments: { trip_id: "20261130_21:38_tram1" } });
+  assert.ok(!r.isError, r.content?.[0]?.text);
+  const out = JSON.parse(r.content[0].text);
+  assert.equal(out.line, "1");
+  assert.equal(out.stops[0].delay_min, 3);
+  assert.equal(out.stops.at(-1).name, "Leipzig, Hauptbahnhof (Tram/Bus)");
+  assert.ok(!("legGeometry" in out.raw_trip.legs[0]));
+  assert.match(out.source, /Transitous/);
 });
 
 test("station_board without keys explains how to add them", async () => {
@@ -102,7 +136,7 @@ test("bundled server speaks MCP over stdio", { skip: !process.env.LOTSE_TEST_BUN
   for (let i = 0; i < 50 && lines.length < 2; i++) await new Promise((r) => setTimeout(r, 50));
   child.kill();
   assert.equal(lines[0].result.serverInfo.name, "lotse");
-  assert.equal(lines[1].result.tools.length, 6);
+  assert.equal(lines[1].result.tools.length, 7);
 });
 
 test("elevators without keys fails fast, before any network call", async () => {

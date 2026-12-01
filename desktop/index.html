@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lotse Desktop</title>
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["notifications", "menu-bar", "shortcuts", "overlay"]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a calm station timetable — few words, big numbers, one instruction at a time.
+   IDEA: the yellow «Abfahrt» sheet on a German platform: hanging times on the left, lines to the right.
+   PICTURE: the leave countdown on a yellow sign and a time strip of the trip (walk, wait, ride, change).
+   COLOUR and TYPE: white and black, sign yellow for «now», signal red for risk; Archivo wide 800 + Archivo.
+   LAYOUT: thick top rule, one column of timetable rows; the trip sign spans the width; mini window = the sign alone. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#0e0e0e,#f2f2f2);--grey:light-dark(#646464,#a6a6a6);--line:light-dark(#e2e2e2,#2b2b2b);--soft:light-dark(#f4f4f2,#171717);--yellow:#ffd200;--onyellow:#0e0e0e;--red:#e4002b;--ok:light-dark(#0a7d34,#41d17a);--warn:light-dark(#a86f00,#ffc533);--none:light-dark(#8d8d8d,#7a7a7a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+.wide{font-stretch:112%;font-weight:800;letter-spacing:-.01em}
+.top{border-top:8px solid var(--ink);display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;padding:10px max(3vw,14px) 0;app-region:drag}
+.top>*{app-region:no-drag}
+.brand{font-size:26px;line-height:1;display:flex;align-items:center;gap:8px;margin-right:auto}
+.brand i{display:inline-block;width:22px;height:22px;background:var(--red)}
+nav{display:flex;flex-wrap:wrap;gap:2px;width:100%;border-bottom:2px solid var(--ink);order:3}
+nav a{padding:10px 14px 8px;text-decoration:none;color:var(--grey);font-weight:600;border-bottom:4px solid transparent;margin-bottom:-2px;min-height:44px;display:flex;align-items:center}
+nav a[aria-current=page]{color:var(--ink);border-bottom-color:var(--ink)}
+nav a .badge{margin-left:6px;background:var(--red);color:#fff;border-radius:9px;font-size:12px;padding:0 6px;line-height:18px}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--grey);white-space:nowrap}
+.led{width:9px;height:9px;border-radius:50%;background:var(--none);display:inline-block}
+.led.ok{background:var(--ok)}.led.bad{background:var(--red)}.led.warn{background:var(--warn)}
+.btn{min-height:44px;padding:0 16px;border:2px solid var(--ink);background:transparent;cursor:pointer;font-weight:700;white-space:nowrap}
+.btn.primary{background:var(--ink);color:var(--bg)}
+.btn.red{background:var(--red);border-color:var(--red);color:#fff}
+.btn.small{min-height:34px;padding:0 10px;font-size:14px;border-width:1.5px}
+.btn:disabled{opacity:.45;cursor:default}
+.btn:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+main{padding:0 max(3vw,14px) 48px;max-width:1240px}
+.banner{margin:14px 0 0;padding:12px 14px;border-left:6px solid var(--red);background:var(--soft);display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.banner p{margin:0;flex:1 1 280px}
+section[data-view]{display:none;padding-top:18px}
+section[data-view].on{display:block}
+h2{font-size:clamp(26px,4vw,40px);line-height:1.05;margin:4px 0 14px;text-wrap:balance}
+h3{font-size:19px;margin:22px 0 8px}
+.muted{color:var(--grey)}
+.small{font-size:13px}
+/* search */
+form.search{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:stretch}
+form.search input{font-size:20px;padding:10px 14px;border:2px solid var(--ink);background:var(--bg);min-height:52px;width:100%}
+.mic{width:52px;padding:0;font-size:20px}
+.mic.on{background:var(--red);border-color:var(--red);color:#fff}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0}
+.chips button{min-height:36px;padding:0 12px;border:1.5px solid var(--line);background:var(--bg);cursor:pointer;border-radius:18px;font-size:14px}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.result-head{margin:18px 0 6px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;border-bottom:2px solid var(--ink);padding-bottom:6px}
+.result-head b{font-size:20px}
+/* timetable rows */
+.row{display:grid;grid-template-columns:118px minmax(0,1fr) auto;gap:6px 18px;padding:14px 0;border-bottom:1px solid var(--line);align-items:start}
+.row .t{font-size:40px;line-height:1}
+.row .t small{display:block;font-size:13px;font-weight:600;font-stretch:100%;color:var(--grey);margin-top:6px;letter-spacing:0}
+.lines{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:4px}
+.ln{display:inline-flex;align-items:center;gap:5px;font-weight:800;font-stretch:112%;padding:1px 7px;background:var(--ink);color:var(--bg);font-size:15px;line-height:22px;white-space:nowrap}
+.ln.walk{background:transparent;color:var(--grey);font-weight:600;padding:1px 2px;font-stretch:100%}
+.arrow{color:var(--grey)}
+.detail{margin:2px 0;font-size:15px}
+.st{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.st::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--none)}
+.st.ok::before{background:var(--ok)}.st.warn::before{background:var(--warn)}.st.bad::before{background:var(--red)}.st.x::before{background:var(--red);border-radius:0}
+.risk-bad{color:var(--red);font-weight:700}.risk-warn{color:var(--warn);font-weight:700}
+.acts{display:flex;flex-direction:column;gap:6px}
+.ai{grid-column:2/4;border-left:4px solid var(--ink);padding:8px 12px;background:var(--soft);white-space:pre-line}
+.ai .warn{color:var(--red);font-weight:700;display:block;margin-top:6px}
+/* trip sign */
+.sign{background:var(--yellow);color:var(--onyellow);padding:clamp(16px,3vw,28px);display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:4px 28px;align-items:end}
+.sign .k{font-size:15px;font-weight:700;grid-column:1/-1}
+.sign .big{font-size:clamp(64px,13vw,150px);line-height:.86;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sign .big small,#mini .big small{font-size:.34em;font-stretch:100%;margin-left:.12em;letter-spacing:0}
+.sign .what{font-size:clamp(16px,2vw,20px);font-weight:600;padding-bottom:6px}
+.sign .what b{font-weight:800}
+.sign .ln{background:var(--onyellow);color:var(--yellow)}
+.sign .outcome{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.sign .outcome .btn{border-color:var(--onyellow);color:var(--onyellow)}
+.sign .outcome .btn.primary{background:var(--onyellow);color:var(--yellow)}
+.strip{position:relative;height:74px;margin:16px 0 4px}
+.strip .seg{position:absolute;top:18px;height:26px;display:flex;align-items:center;justify-content:center;overflow:hidden;font-size:13px;font-weight:800;white-space:nowrap}
+.seg.ride{background:var(--ink);color:var(--bg)}
+.seg.walk{background:repeating-linear-gradient(135deg,var(--grey) 0 2px,transparent 2px 7px)}
+.seg.wait{background:var(--line)}
+.seg.risk{box-shadow:inset 0 -5px 0 var(--red)}
+.strip .tick{position:absolute;top:48px;font-size:12px;color:var(--grey);transform:translateX(-50%);white-space:nowrap}
+.strip .tick.first{transform:none}.strip .tick.last{transform:translateX(-100%)}
+.strip .now{position:absolute;top:8px;width:3px;height:46px;background:var(--red)}
+.strip .now::after{content:"сейчас";position:absolute;top:-10px;left:5px;font-size:11px;font-weight:700;color:var(--red)}
+.legs .row{grid-template-columns:96px minmax(0,1fr) auto}
+.legs .row .t{font-size:30px}
+.change{padding:8px 0 8px 114px;border-bottom:1px solid var(--line);font-size:15px}
+.feed{list-style:none;margin:0;padding:0}
+.feed li{border-left:6px solid var(--ink);padding:10px 14px;margin:10px 0;background:var(--soft);white-space:pre-line}
+.feed li.alert{border-left-color:var(--red)}
+.feed li time{display:block;font-size:12px;color:var(--grey);margin-bottom:2px}
+.feed blockquote{margin:6px 0 0;padding-left:10px;border-left:2px solid var(--line)}
+.feed .acts{flex-direction:row;flex-wrap:wrap;margin-top:8px}
+.fresh{margin-top:16px;font-size:13px;color:var(--grey);display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}
+.fresh a{color:inherit}
+.empty{padding:28px 0;color:var(--grey);font-size:18px;max-width:60ch}
+/* ask */
+.chat{display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
+.msg{max-width:72ch;padding:10px 14px;white-space:pre-line}
+.msg.me{align-self:flex-end;background:var(--ink);color:var(--bg)}
+.msg.ai{background:var(--soft);border-left:4px solid var(--ink)}
+.msg .warn{color:var(--red);font-weight:700;display:block;margin-top:6px}
+.msg .src{display:block;font-size:12px;color:var(--grey);margin-top:6px}
+/* journal */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0;border-top:2px solid var(--ink)}
+.stats div{padding:12px 14px 12px 0}
+.stats b{display:block;font-size:34px;line-height:1.1;font-stretch:112%;font-weight:800}
+.gate{height:10px;background:var(--line);margin:6px 0 0}
+.gate i{display:block;height:100%;background:var(--ink)}
+table{border-collapse:collapse;width:100%;margin-top:14px}
+th,td{text-align:left;padding:8px 10px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--grey);font-weight:600}
+td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+/* profile */
+.form{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:12px 18px;align-items:center;max-width:760px}
+.form label{font-weight:600}
+.form input[type=number],.form input[type=text],.form select{min-height:44px;padding:6px 10px;border:1.5px solid var(--ink);background:var(--bg);font-size:16px;width:100%;max-width:320px}
+.form input[type=range]{width:100%;max-width:320px;accent-color:var(--ink)}
+.switch{display:flex;gap:10px;align-items:center}
+.switch input{width:22px;height:22px;accent-color:var(--ink)}
+.places{list-style:none;padding:0;margin:0;max-width:760px}
+.places li{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.places li b{min-width:90px}
+.addplace{display:grid;grid-template-columns:140px minmax(0,1fr) auto;gap:8px;margin-top:10px;max-width:760px}
+.addplace input{min-height:44px;padding:6px 10px;border:1.5px solid var(--ink);background:var(--bg);font-size:16px;width:100%}
+@media(max-width:480px){.addplace{grid-template-columns:minmax(0,1fr) auto}.addplace input[name=addr]{grid-column:1/-1;grid-row:2}}
+.found{list-style:none;padding:0;margin:8px 0;max-width:760px}
+.found li{padding:6px 0}
+.found button{text-align:left;width:100%;border:1.5px solid var(--line);background:var(--bg);padding:8px 12px;cursor:pointer;min-height:44px}
+/* mini window: the sign alone */
+body.mini{overflow:hidden;app-region:drag;background:var(--yellow);color:var(--onyellow)}
+body.mini .top,body.mini main{display:none}
+#mini{display:none}
+body.mini #mini{display:flex;height:100vh;align-items:center;gap:14px;padding:0 14px}
+#mini .big{font-size:58px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+#mini .what{font-size:14px;line-height:1.35;flex:1;font-weight:600}
+#mini button{app-region:no-drag;background:var(--onyellow);color:var(--yellow);border:0;width:40px;height:40px;cursor:pointer;font-size:18px;align-self:flex-start;margin-top:10px}
+@media(max-width:700px){.row{grid-template-columns:84px minmax(0,1fr)}.row .t{font-size:30px}.row .acts{grid-column:1/-1;flex-direction:row;flex-wrap:wrap}.ai{grid-column:1/-1}.change{padding-left:0}.legs .row{grid-template-columns:72px minmax(0,1fr)}.form{grid-template-columns:minmax(0,1fr)}.sign{grid-template-columns:minmax(0,1fr)}form.search{grid-template-columns:minmax(0,1fr) auto}form.search .go{grid-column:1/-1}}
+@media(prefers-reduced-motion:no-preference){.strip .now{transition:left .6s ease}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand wide"><i aria-hidden="true"></i>Lotse</div>
+  <span class="chip" id="core"><span class="led"></span><span>Lotse Core…</span></span>
+  <button class="btn small" id="miniBtn" type="button" hidden>Мини-окно</button>
+  <button class="btn small primary" id="installBtn" type="button" hidden>Установить как приложение</button>
+  <nav aria-label="Разделы">
+    <a href="#now" data-nav="now">Сейчас</a>
+    <a href="#trip" data-nav="trip">Поездка<span class="badge" id="tripBadge" hidden></span></a>
+    <a href="#ask" data-nav="ask">Спросить</a>
+    <a href="#journal" data-nav="journal">Журнал</a>
+    <a href="#profile" data-nav="profile">Профиль</a>
+  </nav>
+</header>
+<main>
+  <div id="banners"></div>
+
+  <section data-view="now" aria-labelledby="h-now">
+    <h2 id="h-now" class="wide">Куда едем?</h2>
+    <form class="search" id="search" autocomplete="off">
+      <input id="q" name="q" aria-label="Куда едем" placeholder="Messe · на работу к 9:00 · Hbf → Connewitz завтра в 7:40">
+      <button class="btn mic" id="mic" type="button" aria-label="Сказать голосом" hidden>🎙</button>
+      <button class="btn primary go" type="submit">Найти</button>
+    </form>
+    <div class="chips" id="placeChips" aria-label="Мои места"></div>
+    <div class="chips" id="modeChips" aria-label="Вид транспорта"></div>
+    <div id="results" aria-live="polite"></div>
+  </section>
+
+  <section data-view="trip" aria-labelledby="h-trip">
+    <h2 id="h-trip" class="wide">Поездка</h2>
+    <div id="trip"></div>
+  </section>
+
+  <section data-view="ask" aria-labelledby="h-ask">
+    <h2 id="h-ask" class="wide">Спросить Lotse</h2>
+    <p class="muted">Claude отвечает только по данным Lotse Core и проверяет каждое время в ответе.</p>
+    <div class="chat" id="chat" aria-live="polite"></div>
+    <form class="search" id="askForm" autocomplete="off">
+      <input id="askQ" aria-label="Вопрос" placeholder="Как мне завтра к 9:00 в Halle Hbf с запасом?">
+      <button class="btn" id="askStop" type="button" hidden>Стоп</button>
+      <button class="btn primary go" type="submit">Спросить</button>
+    </form>
+    <div class="chips" id="askChips"></div>
+  </section>
+
+  <section data-view="journal" aria-labelledby="h-journal">
+    <h2 id="h-journal" class="wide">Журнал поездок</h2>
+    <div id="journal"></div>
+  </section>
+
+  <section data-view="profile" aria-labelledby="h-profile">
+    <h2 id="h-profile" class="wide">Профиль</h2>
+    <div id="profile"></div>
+  </section>
+</main>
+
+<div id="mini" role="status">
+  <div class="big wide" id="miniBig">—</div>
+  <div class="what" id="miniWhat">Нет поездки</div>
+  <button id="miniExpand" type="button" aria-label="Развернуть окно">⤢</button>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

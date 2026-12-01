@@ -7,8 +7,8 @@ import { REPO_URL, VERSION, type Config } from "./config.js";
 import { DB_ATTRIBUTION, fetchDepartureBoard, fetchFacilities, fetchStationFacilities, mapBoard, mapFacilities, MissingKeysError, requireDbKeys } from "./db.js";
 import { HttpError } from "./http.js";
 import { resolvePlace } from "./places.js";
-import { clock, parseUserTime } from "./time.js";
-import { describeMatch, mapItinerary, mapStopTime, Transitous, TRANSITOUS_ATTRIBUTION } from "./transitous.js";
+import { clock, delayMinutes, parseUserTime } from "./time.js";
+import { describeMatch, lineName, mapItinerary, mapStopTime, Transitous, TRANSITOUS_ATTRIBUTION, type MotisItinerary, type MotisLeg } from "./transitous.js";
 import { CATEGORY_ORDER, describeFilter, modesFor, type Category } from "./modes.js";
 
 export const INSTRUCTIONS = `Lotse — помощник по общественному транспорту в Германии (пилот: Лейпциг).
@@ -27,6 +27,11 @@ type Json = Record<string, unknown>;
 function ok(data: Json, source: string) {
   const payload = { ...data, source, fetched_at: clock(new Date().toISOString()) };
   return { content: [{ type: "text" as const, text: JSON.stringify(payload, null, 1) }] };
+}
+
+/** MOTIS itinerary without map geometry: small enough to pass to the desktop app. */
+function slimItinerary(it: MotisItinerary): MotisItinerary {
+  return { ...it, legs: it.legs.map(({ legGeometry: _g, steps: _s, ...l }: MotisLeg & { legGeometry?: unknown; steps?: unknown }) => l) };
 }
 
 function fail(err: unknown) {
@@ -95,6 +100,7 @@ export function createServer(cfg: Config): McpServer {
         max_results: z.number().int().min(1).max(6).optional().describe("Сколько вариантов (по умолчанию 3)"),
         only: onlyArg,
         except: exceptArg,
+        raw: z.boolean().optional().describe("Только для приложения Lotse Desktop: добавить исходные маршруты MOTIS (raw_itineraries) для слежения. В чате не нужно."),
       },
       annotations: readOnly,
     },
@@ -118,8 +124,8 @@ export function createServer(cfg: Config): McpServer {
         const walkOnly = (res.direct ?? []).find((d) => d.legs.every((l) => l.mode === "WALK"));
         return ok(
           {
-            from: { understood_as: from.label, alternatives: from.alternatives },
-            to: { understood_as: to.label, alternatives: to.alternatives },
+            from: { understood_as: from.label, alternatives: from.alternatives, lat: from.lat, lon: from.lon },
+            to: { understood_as: to.label, alternatives: to.alternatives, lat: to.lat, lon: to.lon },
             searched_for: time ? `${a.arrive_by ? "прибытие к" : "отправление с"} ${clock(time.toISOString())}` : "сейчас",
             transport_filter: describeFilter(a.only, a.except),
             walking_speed_kmh: a.walking_speed_kmh ?? cfg.walkingSpeedKmh,
@@ -130,6 +136,48 @@ export function createServer(cfg: Config): McpServer {
               : a.only?.length || a.except?.length
                 ? "Маршрутов с таким транспортом нет. Попробуйте без фильтра или с другим видом транспорта."
                 : "Маршрутов не найдено. Попробуйте другое время или уточните места.",
+            raw_itineraries: a.raw ? res.itineraries.map(slimItinerary) : undefined,
+          },
+          TRANSITOUS_ATTRIBUTION,
+        );
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "trip_status",
+    {
+      title: "Где сейчас транспорт",
+      description:
+        "Живое состояние одного рейса (трамвай, автобус, поезд) по trip id из plan_trip или departures: время на каждой остановке с опозданием, отмена, путь. Для слежения за поездкой.",
+      inputSchema: { trip_id: z.string().min(1).describe("tripId рейса (из raw_itineraries или departures)") },
+      annotations: readOnly,
+    },
+    async ({ trip_id }) => {
+      try {
+        const trip = await tr.trip(trip_id);
+        const leg = trip.legs.find((l) => l.mode !== "WALK");
+        if (!leg) return fail(new Error("Рейс не найден или уже закончился."));
+        const now = new Date();
+        const stops = [leg.from, ...(leg.intermediateStops ?? []), leg.to].map((p) => ({
+          name: p.name,
+          arrival: p.arrival ? clock(p.arrival) : undefined,
+          departure: p.departure ? clock(p.departure) : undefined,
+          delay_min: delayMinutes(p.departure ?? p.arrival, p.scheduledDeparture ?? p.scheduledArrival),
+          platform: p.track ?? p.scheduledTrack,
+          cancelled: p.cancelled || undefined,
+        }));
+        return ok(
+          {
+            line: lineName(leg),
+            headsign: leg.headsign,
+            realtime: leg.realTime,
+            cancelled: leg.cancelled || undefined,
+            stops,
+            checked_at: clock(now.toISOString()),
+            raw_trip: slimItinerary(trip),
           },
           TRANSITOUS_ATTRIBUTION,
         );
