@@ -1,0 +1,21 @@
+ACTIVITY MANAGER SERVICES (dumpsys activity services)
+  User 0 active services:
+  * ServiceRecord{798a3d4 u0 com.lotsmanlotse.lotse/expo.modules.lotsenative.TripService}
+    intent={cmp=com.lotsmanlotse.lotse/expo.modules.lotsenative.TripService}
+    packageName=com.lotsmanlotse.lotse
+    processName=com.lotsmanlotse.lotse
+    baseDir=/data/app/~~bsd-iUbrws0MMYCeqMvgDg==/com.lotsmanlotse.lotse-xZ3Yulh-IqVjSXdRiFQiRQ==/base.apk
+    dataDir=/data/user/0/com.lotsmanlotse.lotse
+    app=ProcessRecord{faf2017 3552:com.lotsmanlotse.lotse/u0a192}
+    mAllowWhileInUsePermissionInFgsReason=PROC_STATE_TOP
+    allowUiJobScheduling=true
+    recentCallingPackage=com.lotsmanlotse.lotse
+    recentCallingUid=10192
+    allowStartForeground=PROC_STATE_TOP
+    startForegroundCount=1
+    infoAllowStartForeground=[callingPackage: com.lotsmanlotse.lotse; callingUid: 10192; uidState: TOP ; uidBFSL: [BFSL]; intent: Intent { cmp=com.lotsmanlotse.lotse/expo.modules.lotsenative.TripService (has extras) }; code:PROC_STATE_TOP; tempAllowListReason:<null>; targetSdkVersion:36; callerTargetSdkVersion:36; startForegroundCount:0; bindFromPackage:null: isBindService:false]
+    isForeground=true foregroundId=4201 types=00000008 foregroundNoti=Notification(channel=lotse_trip shortcut=null contentView=null vibrate=null sound=null defaults=0x0 flags=0x6a color=0xffe4002b category=navigation vis=PUBLIC)
+    createTime=-51s431ms startingBgTimeout=--
+    lastActivity=-51s430ms restartTime=-51s430ms createdFromFg=true
+    startRequested=true delayedStop=false stopIfKilled=true callStart=true lastStartId=1
+ startCommandResult=2

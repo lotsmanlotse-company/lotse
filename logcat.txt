@@ -1,0 +1,5 @@
+--------- beginning of main
+12-01 21:24:33.324 W/ExpoModulesCore( 3552): Introspectable data is missing for class expo.modules.lotsenative.SpeechPart. Falling back to reflection-based conversion, which may have performance implications. To fix this, ensure that the Record class is properly annotated with expo.modules.kotlin.types.Introspectable and that the necessary metadata is available at runtime.
+12-01 21:24:33.342 I/ReactNativeJS( 3552): Running "main"
+12-01 21:29:42.419 I/ReactNativeJS( 3552): '[lotse] test-voice spoke=true', '{"ready":true,"language":"ok","german":"ok","engine":"com.google.android.tts"}'
+12-01 21:30:06.309 W/ReactNativeJS( 3552): MapLibre Native [WARN] [Mbgl-HttpRequest] Request failed due to a permanent error: stream was reset: CANCEL 

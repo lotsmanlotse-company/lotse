@@ -1,0 +1,3 @@
+Audio Focus stack entries (last is top of stack):
+  source:android.os.BinderProxy@5d595b7 -- pack: com.lotsmanlotse.lotse -- client: android.media.AudioManager@cbf0b4bm13@9cad928 -- gain: GAIN_TRANSIENT -- flags:  -- loss: none -- notified: true -- limbofalse -- uid: 10192 -- attr: AudioAttributes: usage=USAGE_ASSISTANCE_NAVIGATION_GUIDANCE content=CONTENT_TYPE_SPEECH flags=0x800 tags= bundle=null -- sdk:36
+

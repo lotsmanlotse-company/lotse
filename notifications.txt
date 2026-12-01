@@ -1,0 +1,16 @@
+3:    NotificationRecord(0x03fd3ecb: pkg=com.lotsmanlotse.lotse user=UserHandle{0} id=4201 tag=null importance=2 key=0|com.lotsmanlotse.lotse|4201|null|10192: Notification(channel=lotse_trip shortcut=null contentView=null vibrate=null sound=null defaults=0x0 flags=0x6a color=0xffe4002b category=navigation vis=PUBLIC))
+4-      uid=10192 userId=0
+5-      opPkg=com.lotsmanlotse.lotse
+6:      icon=Icon(typ=RESOURCE pkg=com.lotsmanlotse.lotse id=0x7f070079)
+7-      flags=0x6a
+8-      originalFlags=0x4a
+9-      pri=0
+10-      key=0|com.lotsmanlotse.lotse|4201|null|10192
+11-      seen=false
+12-      groupKey=0|com.lotsmanlotse.lotse|4201|null|10192
+13-      notification=
+14-            fullscreenIntent=null
+15-            contentIntent=PendingIntent{7f7c6a8: PendingIntentRecord{7e0897d com.lotsmanlotse.lotse startActivity (allowlist: 7801b57:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+16-            deleteIntent=null
+17-            number=0
+18-            groupAlertBehavior=0
