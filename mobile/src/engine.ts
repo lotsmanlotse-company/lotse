@@ -5,6 +5,7 @@
 
 import { backOnPlan, createWatch, evaluateLocation, forgetPosition, mapLegs, updatePosition, vehicle, type Alert } from "../../cloud/src/watch.js";
 import { short } from "../../cloud/src/format.js";
+import { decodePolyline, thin, type Shape } from "../../cloud/src/geo.js";
 import type { MapData, MapPlace } from "../../cloud/app/mapdata.js";
 import { lineName, TRANSITOUS_ATTRIBUTION, type MotisItinerary } from "../../core/src/transitous.js";
 import { clock } from "../../core/src/time.js";
@@ -14,7 +15,7 @@ import { alerts, due, findPlanB, journalEntry, newTrip, phase, refresh, switchTo
 import type { PlanInput } from "../../desktop/src/lotse.js";
 import type { PhoneData, Plan } from "./data.js";
 import type { NativeFix, NativeLike } from "./native.js";
-import { classify, noteFor, PATTERNS, PAUSES_MUSIC, speakable, speechFor, type Kind } from "./speech.js";
+import { classify, noteFor, partsFor, PATTERNS, PAUSES_MUSIC, speakable, speechFor, type Kind } from "./speech.js";
 import { tripNow } from "./status.js";
 
 const MIN = 60_000;
@@ -31,6 +32,24 @@ export interface Settings extends Profile {
 export const DEFAULT_SETTINGS: Settings = { ...DEFAULT_PROFILE, speak: true, music: "pause", vibrate: true };
 
 export type Feed = FeedItem & { guess?: boolean; kindOf?: Kind };
+
+/** The phone's trip also keeps its walking parts, to draw them dotted on the map. */
+export type PhoneTrip = Trip & { walks?: Shape[] };
+
+export function walksOf(it: MotisItinerary): Shape[] {
+  const out: Shape[] = [];
+  for (const l of it.legs) {
+    const g = l.legGeometry;
+    if (l.mode !== "WALK" || !g?.points) continue;
+    try {
+      const s = thin(decodePolyline(g.points, g.precision ?? 6), 120);
+      if (s.length >= 2) out.push(s);
+    } catch {
+      /* no walking line */
+    }
+  }
+  return out;
+}
 
 export interface Fix {
   lat: number;
@@ -203,7 +222,8 @@ export class Engine {
   async start(it: MotisItinerary, meta: TripMeta) {
     if (this.trip) this.finish();
     const now = this.now();
-    const t = newTrip(it, meta, `t${now}`, now, this.settings.alightLead);
+    const t: PhoneTrip = newTrip(it, meta, `t${now}`, now, this.settings.alightLead);
+    t.walks = walksOf(it);
     t.checkedAt = now;
     t.source = TRANSITOUS_ATTRIBUTION;
     t.feed = [{ at: now, kind: "info", html: "👁 <b>Веду поездку.</b> Скажу, когда выходить, и предупрежу, если что-то изменится." }];
@@ -288,7 +308,7 @@ export class Engine {
     const s = this.settings;
     if (!this.d.isForeground?.()) this.d.native.notify(5000 + (this.noteSeq++ % 40), a.title, a.text);
     if (s.vibrate) this.d.native.vibrate(PATTERNS[kind]);
-    if (s.speak) void this.d.native.speak(a.speech, s.music === "pause" && PAUSES_MUSIC[kind]).catch(() => false);
+    if (s.speak) void this.say(a.speech, s.music === "pause" && PAUSES_MUSIC[kind]);
   }
 
   private async deliver(out: Alert[], now = this.now()) {
@@ -317,12 +337,18 @@ export class Engine {
     this.changed();
   }
 
+  /** Says a sentence: Russian words, German stop names in a German voice. */
+  say(text: string, pause: boolean): Promise<boolean> {
+    return this.d.native.speakParts(partsFor(text), pause).catch(() => false);
+  }
+
   /** «👁 Следить за Планом Б». */
   followPlanB(offer: PlanBOffer) {
     const t = this.trip;
     if (!t) return;
     const now = this.now();
     this.trip = switchTo(t, offer.itinerary, now, this.settings.alightLead);
+    (this.trip as PhoneTrip).walks = walksOf(offer.itinerary);
     // Already on the way: no second «пора идти на остановку» for the new plan.
     if (t.watch.leaveSent) {
       this.trip.watch.leaveSent = true;
@@ -333,7 +359,7 @@ export class Engine {
     this.saveTrip();
     const s = tripNow(this.trip, now);
     this.d.native.updateTrip(s.title, s.text, s.precise);
-    if (this.settings.speak) void this.d.native.speak("Хорошо. Веду по Плану Б.", false).catch(() => false);
+    if (this.settings.speak) void this.say("Хорошо. Веду по Плану Б.", false);
     this.changed();
     void this.tick(now);
   }
@@ -352,7 +378,7 @@ export class Engine {
   /** Settings → «Проверить голос»: says a real-looking announcement the way a trip would. */
   async testVoice(): Promise<boolean> {
     if (this.settings.vibrate) this.d.native.vibrate(PATTERNS.alight);
-    return this.d.native.speak("Через 3 минуты выходить: Connewitz, Kreuz. Следующая остановка — ваша.", this.settings.music === "pause");
+    return this.say("Через 3 мин выходить: Connewitzer Kreuz. Следующая остановка — ваша. Дальше трамвай 11 в 19:38.", this.settings.music === "pause");
   }
 
   setSearch(s: Search | undefined) {
@@ -375,20 +401,20 @@ export class Engine {
 
   mapData(now = this.now()): MapData {
     const places: MapPlace[] = this.settings.places.map((p) => ({ key: p.key, label: p.label, lat: p.lat, lon: p.lon }));
-    if (this.trip) return { places, legs: mapLegs(this.trip.watch, now) };
-    if (this.preview) return { places, legs: mapLegs(createWatch(this.preview, 0, "preview", "", ""), now) };
+    if (this.trip) return { places, legs: mapLegs(this.trip.watch, now), walks: (this.trip as PhoneTrip).walks ?? [] };
+    if (this.preview) return { places, legs: mapLegs(createWatch(this.preview, 0, "preview", "", ""), now), walks: walksOf(this.preview) };
     return { places, legs: [] };
   }
 }
 
-/** «План Б: трамвай 16 в 08:20 с Hauptbahnhof. Приедете в 08:45.» */
+/** «План Б: трамвай 16 в 08:20 с Hauptbahnhof. На месте будете в 08:45.» */
 export function planBSpeech(offer: PlanBOffer): string {
   const legs = offer.itinerary.legs;
   const first = legs.find((l) => l.mode !== "WALK" && l.mode !== "BIKE" && l.mode !== "CAR");
   const arrive = clock(offer.itinerary.endTime);
-  if (!first) return speakable(`План Б: пешком. Придёте в ${arrive}.`);
+  if (!first) return speakable(`План Б: пешком. На месте будете в ${arrive}.`);
   const v = vehicle({ mode: first.mode, line: lineName(first) ?? "" }, { lower: true });
-  return speakable(`План Б: ${v} в ${clock(first.startTime)} с ${short(first.from.name)}. Приедете в ${arrive}.`);
+  return speakable(`План Б: ${v} в ${clock(first.startTime)} с ${short(first.from.name)}. На месте будете в ${arrive}.`);
 }
 
 export const MINUTE = MIN;

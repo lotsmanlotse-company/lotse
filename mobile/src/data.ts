@@ -8,7 +8,7 @@ import { clock } from "../../core/src/time.js";
 import type { TripData } from "../../desktop/src/trip.js";
 import type { PlanInput, PlanResult, TripStatus } from "../../desktop/src/lotse.js";
 
-export const APP_VERSION = "0.1.1";
+export const APP_VERSION = "0.1.2";
 
 export const cfg = { ...loadConfig({}), userAgent: `Lotse/${APP_VERSION}-android (+${REPO_URL})` };
 

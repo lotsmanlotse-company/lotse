@@ -147,7 +147,7 @@ export function MapScreen({ goTrip }: { goTrip: () => void }) {
         <View style={{ backgroundColor: t.bg, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8, borderWidth: 1, borderColor: t.line, flexDirection: "row", alignItems: "center" }}>
           <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: !granted ? t.none : acc === undefined ? t.warn : acc <= 10 ? t.ok : acc <= 30 ? t.warn : t.red, marginRight: 8 }} />
           <Text style={[{ color: t.ink, fontWeight: "700", fontSize: 15 }, TABULAR]}>
-            {!granted ? "Геопозиция выключена" : acc === undefined ? "Ищу спутники…" : `Вы здесь · ± ${Math.max(1, Math.round(acc))} м`}
+            {!granted ? "Геопозиция выключена" : acc === undefined ? "Ищу спутники…" : acc > 30 ? `± ${Math.round(acc)} м · GPS уточняет…` : `Вы здесь · ± ${Math.max(1, Math.round(acc))} м`}
           </Text>
         </View>
         <Pressable

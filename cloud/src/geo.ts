@@ -63,9 +63,48 @@ export function encodeForTest(points: LL[], precision = 6): string {
   return s;
 }
 
-/** At most `max` points: always the ends, evenly thinned in between. */
+/** Douglas–Peucker: drops points closer than `tolM` metres to the line through their neighbours. */
+export function simplify(points: LL[], tolM: number): LL[] {
+  if (points.length <= 2) return points.slice();
+  const lat0 = points[0].lat;
+  const p = points.map((x) => xy(x, lat0));
+  const keep = new Uint8Array(points.length);
+  keep[0] = keep[points.length - 1] = 1;
+  const stack: [number, number][] = [[0, points.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop()!;
+    const [ax, ay] = p[a];
+    const [bx, by] = p[b];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    let worst = -1;
+    let at = -1;
+    for (let k = a + 1; k < b; k++) {
+      const [px, py] = p[k];
+      const t = len2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+      const d = Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+      if (d > worst) {
+        worst = d;
+        at = k;
+      }
+    }
+    if (at >= 0 && worst > tolM) {
+      keep[at] = 1;
+      stack.push([a, at], [at, b]);
+    }
+  }
+  return points.filter((_, k) => keep[k]);
+}
+
+/**
+ * At most `max` points, keeping the shape: points on straight stretches go first (curves keep
+ * theirs), always the ends.
+ */
 export function thin(points: LL[], max = 150): Shape {
-  const pick = points.length <= max ? points : Array.from({ length: max }, (_, k) => points[Math.round((k * (points.length - 1)) / (max - 1))]);
+  let pick = points;
+  for (let tol = 2; pick.length > max && tol <= 200; tol *= 2) pick = simplify(points, tol);
+  if (pick.length > max) pick = Array.from({ length: max }, (_, k) => pick[Math.round((k * (pick.length - 1)) / (max - 1))]);
   return pick.map((p) => [Math.round(p.lat * 1e5) / 1e5, Math.round(p.lon * 1e5) / 1e5]);
 }
 

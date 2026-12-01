@@ -5,7 +5,8 @@ import { join } from "node:path";
 import type { MotisItinerary, MotisPlanResponse } from "../../core/src/transitous.js";
 import { evaluate, type Alert } from "../../cloud/src/watch.js";
 import { newTrip } from "../../desktop/src/trip.js";
-import { classify, minutesWord, PATTERNS, speakable, speechFor } from "../src/speech.js";
+import { classify, minutesWord, partsFor, PATTERNS, speakable, speechFor } from "../src/speech.js";
+import { minutesRu, num, sayNumbers, timeRu } from "../src/ru.js";
 import { tripNow } from "../src/status.js";
 import { Engine, planBSpeech } from "../src/engine.js";
 import { memoryNative } from "../src/native.js";
@@ -57,9 +58,37 @@ function fakeData(shift: Record<string, number> = {}, opts: { cancel?: string } 
 
 test("speech: minutes in Russian and names a voice can say", () => {
   assert.deepEqual([1, 2, 4, 5, 11, 12, 21, 22, 25].map(minutesWord), ["минуту", "минуты", "минуты", "минут", "минут", "минут", "минуту", "минуты", "минут"]);
-  assert.equal(speakable("🔔 Через 3 мин выходить: Hbf"), "Через 3 минуты выходить: Hauptbahnhof");
+  assert.equal(speakable("🔔 Через 3 мин выходить: Hbf"), "Через 3 мин выходить: Hauptbahnhof");
   assert.equal(speakable("🚋 16 → Messe · 1 пересадка"), "16, в сторону Messe, 1 пересадка");
   assert.equal(speakable("Ratzelstr. и Str. des 18. Oktober"), "Ratzelstraße и Straße des 18. Oktober");
+});
+
+test("numbers in words: cases, times, hours", () => {
+  assert.deepEqual([0, 1, 2, 5, 11, 20, 21, 22, 45, 101].map((n) => num(n)), ["ноль", "один", "два", "пять", "одиннадцать", "двадцать", "двадцать один", "двадцать два", "сорок пять", "сто один"]);
+  assert.equal(minutesRu(1, true), "одну минуту");
+  assert.equal(minutesRu(21, true), "двадцать одну минуту");
+  assert.equal(minutesRu(2), "две минуты");
+  assert.equal(minutesRu(1), "одна минута");
+  assert.equal(minutesRu(12, true), "двенадцать минут");
+  assert.equal(timeRu(21, 4), "двадцать один ноль четыре");
+  assert.equal(timeRu(8, 0), "восемь ноль-ноль");
+  assert.equal(timeRu(19, 38), "девятнадцать тридцать восемь");
+  assert.equal(sayNumbers("Через 1 мин выходить — в 21:12. Запас 2 мин, идти 3 мин."), "Через одну минуту выходить — в двадцать один двенадцать. Запас две минуты, идти три минуты.");
+  assert.equal(sayNumbers("Автобус 65 опаздывает на 4 минуты"), "Автобус 65 опаздывает на четыре минуты");
+});
+
+test("two voices: German names in German, the rest in Russian with words for numbers", () => {
+  assert.deepEqual(partsFor("Через 3 мин выходить: Eilenburg, Dr.-Külz-Ring. Следующая остановка — ваша."), [
+    { text: "Через три минуты выходить:", lang: "ru" },
+    { text: "Eilenburg, Dr.-Külz-Ring.", lang: "de" },
+    { text: "Следующая остановка — ваша.", lang: "ru" },
+  ]);
+  assert.deepEqual(partsFor("Поезд S4 уходит в 19:46, путь 4."), [{ text: "Поезд S4 уходит в девятнадцать сорок шесть, путь 4.", lang: "ru" }]);
+  assert.deepEqual(partsFor("Дальше трамвай 11, в сторону Lößnig über Connewitzer Kreuz в 19:38."), [
+    { text: "Дальше трамвай 11, в сторону", lang: "ru" },
+    { text: "Lößnig über Connewitzer Kreuz", lang: "de" },
+    { text: "в девятнадцать тридцать восемь.", lang: "ru" },
+  ]);
 });
 
 test("speech: each alert gets its own words, vibration and music rule", () => {
@@ -76,7 +105,7 @@ test("speech: each alert gets its own words, vibration and music rule", () => {
   const alight = later.find((a) => classify(a) === "alight")!;
   assert.ok(alight, later.map((a) => a.html).join("\n---\n"));
   const said = speechFor(alight, t.watch);
-  assert.match(said, /^Через 3 минуты выходить: Hauptbahnhof\./);
+  assert.match(said, /^Через 3 мин выходить: Hauptbahnhof\./);
   assert.match(said, /Дальше трамвай 16 в 22:17\.$/);
   assert.deepEqual(PATTERNS.alight.slice(0, 2), [0, 900]);
 
@@ -84,7 +113,8 @@ test("speech: each alert gets its own words, vibration and music rule", () => {
   assert.equal(classify(cancel), "warn");
   assert.equal(speechFor(cancel), "Трамвай 1 в 21:38 отменён.");
   const delay: Alert = { html: "🔴 <b>Автобус 65 опаздывает на 4 мин</b>\nОтправление с Wasserturmweg: <b>21:26</b> вместо 21:22.\n👉 <b>Выходите в 21:16</b> вместо 21:12 — можно не спешить." };
-  assert.equal(speechFor(delay), "Автобус 65 опаздывает на 4 минуты. Выходите в 21:16 вместо 21:12 — можно не спешить.");
+  assert.equal(speechFor(delay), "Автобус 65 опаздывает на 4 мин. Выходите в 21:16 вместо 21:12 — можно не спешить.");
+  assert.equal(partsFor(speechFor(delay))[0].text, "Автобус 65 опаздывает на четыре минуты. Выходите в двадцать один шестнадцать вместо двадцать один двенадцать — можно не спешить.");
 });
 
 // ---------- status line ----------
@@ -119,11 +149,11 @@ test("engine: a whole trip — leave, delay, get off, journal; nothing stays beh
 
   now = T("2026-11-30T20:07:30Z"); // 5 min before leaving: heads-up
   await e.tick();
-  assert.match(native.said.at(-1) ?? "", /^Через 5 минут выходить/);
+  assert.match(native.said.at(-1) ?? "", /^Через пять минут выходить/);
 
   now = T("2026-11-30T20:12:10Z");
   await e.tick();
-  assert.equal(native.said.at(-1), "Пора идти на остановку. Автобус 65 уходит в 21:22.");
+  assert.equal(native.said.at(-1), "Пора идти на остановку. Автобус 65 уходит в двадцать один двадцать два.");
   assert.deepEqual(native.buzzed.at(-1), PATTERNS.leave);
   assert.equal(native.notes.at(-1)?.title, "Пора идти на остановку");
 
@@ -133,7 +163,7 @@ test("engine: a whole trip — leave, delay, get off, journal; nothing stays beh
 
   now = T("2026-11-30T21:00:30Z");
   await e.tick();
-  assert.match(native.said.join("\n"), /Через 3 минуты выходить: Hauptbahnhof/);
+  assert.match(native.said.join("\n"), /Через три минуты выходить: Hauptbahnhof/);
 
   now = T("2026-11-30T22:00:00Z");
   await e.tick();
@@ -151,11 +181,11 @@ test("engine: a cancelled tram finds Plan B, says it, and can follow it", async 
   now = T("2026-11-30T20:21:00Z");
   await e.tick();
   const said = native.said.join("\n");
-  assert.match(said, /Трамвай 1 в 21:38 отменён/);
-  assert.match(said, /^План Б: автобус 65 в 21:22/m, said);
+  assert.match(said, /Трамвай 1 в двадцать один тридцать восемь отменён/);
+  assert.match(said, /^План Б: автобус 65 в двадцать один двадцать два/m, said);
   const offer = e.trip!.feed.find((f) => f.planB)?.planB;
   assert.ok(offer);
-  assert.match(planBSpeech(offer!), /Приедете в 22:40\.$/);
+  assert.match(planBSpeech(offer!), /На месте будете в 22:40\.$/);
   e.followPlanB(offer!);
   assert.match(e.trip!.feed[0].html, /Веду по Плану Б/);
 });

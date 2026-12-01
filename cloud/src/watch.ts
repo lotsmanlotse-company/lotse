@@ -220,7 +220,7 @@ function extendShape(leg: WatchLeg, t: MotisLeg): void {
     if (a.off > 300 || b.off > 300 || b.along <= a.along) return;
     const keep = track.pts.filter((_, k) => track.cum[k] >= a.along - 500 && track.cum[k] <= b.along + 3000);
     if (keep.length >= 2) {
-      leg.shape = thin(keep, 200);
+      leg.shape = thin(keep, 300);
       leg.shapeExact = true;
     }
   } catch {
@@ -424,7 +424,7 @@ function legShape(l: MotisLeg): { shape?: Shape; shapeExact?: boolean } {
       const pts = decodePolyline(g.points, g.precision ?? 6);
       const near = (a: { lat?: number; lon?: number }) => a.lat === undefined || pts.some((x) => distanceM(x, { lat: a.lat!, lon: a.lon! }) < 500);
       // Trust the geometry only if it really runs from the boarding stop to the alighting stop.
-      if (pts.length >= 2 && pts.every((x) => Math.abs(x.lat) <= 90 && Math.abs(x.lon) <= 180) && near(l.from) && near(l.to)) return { shape: thin(pts, 150), shapeExact: true };
+      if (pts.length >= 2 && pts.every((x) => Math.abs(x.lat) <= 90 && Math.abs(x.lon) <= 180) && near(l.from) && near(l.to)) return { shape: thin(pts, 300), shapeExact: true };
     } catch {
       /* fall back to the stops */
     }

@@ -10,6 +10,15 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.records.Field
+import expo.modules.kotlin.records.Record
+
+/** One piece of an announcement: its text and language ("ru", or "de" for a German stop name). */
+class SpeechPart : Record {
+  @Field val text: String = ""
+
+  @Field val lang: String = "ru"
+}
 
 /** What the JS side of Lotse needs from Android: voice, vibration, notifications, the trip service, a small store. */
 class LotseNativeModule : Module() {
@@ -46,6 +55,10 @@ class LotseNativeModule : Module() {
       // ---- voice ----
       AsyncFunction("speak") { text: String, pause: Boolean, promise: Promise ->
         Voice.speak(ctx, text, pause) { ok -> promise.resolve(ok) }
+      }
+
+      AsyncFunction("speakParts") { parts: List<SpeechPart>, pause: Boolean, promise: Promise ->
+        Voice.speakParts(ctx, parts.map { Voice.Piece(it.text, it.lang) }, pause) { ok -> promise.resolve(ok) }
       }
 
       Function("stopSpeaking") { Voice.stop() }

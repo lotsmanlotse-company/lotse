@@ -1,7 +1,7 @@
 // Live location on a real-shaped line: a U-shaped tram route where straight distances lie.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decodePolyline, encodeForTest, makeTrack, project, vehicleAlong, length, dist } from "../src/geo.js";
+import { decodePolyline, encodeForTest, makeTrack, project, vehicleAlong, length, dist, thin } from "../src/geo.js";
 import { applyTrip, createWatch, evaluate, evaluateLocation, updatePosition } from "../src/watch.js";
 import type { MotisItinerary, MotisLeg } from "../../core/src/transitous.js";
 
@@ -141,4 +141,21 @@ test("geo: a GPS jump is dropped; the trip's own line shows «проехали»
   const a = evaluateLocation(w, T("10:17") + 30_000);
   assert.equal(a.length, 1);
   assert.match(a[0].html, /^⚠️ <b>Похоже, вы проехали свою остановку: Dorfplatz<\/b>\nВы уже примерно в 800 м от неё/);
+});
+
+test("thin keeps the shape: curves survive, straight stretches lose points", () => {
+  // 600 points straight east, then a tight 90° bend north with 30 points, then 600 straight north.
+  const pts: { lat: number; lon: number }[] = [];
+  for (let k = 0; k < 600; k++) pts.push({ lat: 51.3, lon: 12.3 + k * 0.00005 });
+  for (let k = 1; k <= 30; k++) {
+    const a = (k / 30) * (Math.PI / 2);
+    pts.push({ lat: 51.3 + 0.002 * (1 - Math.cos(a)), lon: 12.33 + 0.002 * Math.sin(a) });
+  }
+  for (let k = 1; k <= 600; k++) pts.push({ lat: 51.302 + k * 0.00005, lon: 12.332 });
+  const t = thin(pts, 40);
+  assert.ok(t.length <= 40 && t.length >= 5, String(t.length));
+  assert.deepEqual(t[0], [51.3, 12.3]);
+  assert.deepEqual(t[t.length - 1], [51.332, 12.332]);
+  const inBend = t.filter(([lat, lon]) => lat > 51.3001 && lat < 51.3019 && lon > 12.3301);
+  assert.ok(inBend.length >= 3, `bend points: ${inBend.length}`);
 });

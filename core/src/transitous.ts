@@ -156,7 +156,8 @@ export class Transitous {
       numItineraries: p.maxResults,
       maxItineraries: p.maxResults,
       detailedTransfers: false,
-      detailedLegs: false,
+      // The real line shape (rails, roads) for every leg — without it maps draw straight lines between stops.
+      detailedLegs: true,
       language: "de",
     });
   }
@@ -172,7 +173,7 @@ export class Transitous {
   }
 
   tripUrl(tripId: string): string {
-    return this.url("/api/v6/trip", { tripId, detailedLegs: false, language: "de" });
+    return this.url("/api/v6/trip", { tripId, detailedLegs: true, language: "de" });
   }
 
   /** Whole trip of one vehicle with live times at every stop — used to watch a booked leg. */

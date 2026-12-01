@@ -154,6 +154,14 @@ export function Settings() {
         <Status ok={notes} text={notes ? "Уведомления включены" : "Уведомления выключены"} fix={async () => ((await askNotifications()) ? setNotes(true) : native.openAppSettings())} fixTitle="Включить" />
         <Status ok={battery} text={battery ? "Работа в фоне без ограничений" : "Android может усыпить Lotse в дороге"} fix={() => native.askBatteryLimits()} fixTitle="Разрешить" />
         <Status ok={!!voice?.ready} text={voiceText} fix={() => native.openVoiceSettings()} fixTitle="Настроить" />
+        {voice?.ready && (
+          <Status
+            ok={voice.german === "ok"}
+            text={voice.german === "ok" ? "Немецкий голос для названий остановок готов" : "Немецкий голос не скачан — названия прочитает русский голос"}
+            fix={() => native.openVoiceSettings()}
+            fixTitle="Скачать"
+          />
+        )}
       </Section>
 
       <Section title="О приложении">

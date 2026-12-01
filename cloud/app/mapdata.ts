@@ -26,6 +26,8 @@ export interface MapLegView {
 export interface MapData {
   places: MapPlace[];
   legs: MapLegView[];
+  /** Walking parts of the trip ([lat, lon] lines), drawn dotted. */
+  walks?: [number, number][][];
   me?: { lat: number; lon: number; acc?: number };
 }
 
@@ -48,6 +50,9 @@ export function modeColor(mode: string): string {
   return "#0b5fa5";
 }
 
+/** Within ~150 m — the same place for a label. */
+const near = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => Math.abs(a.lat - b.lat) < 0.00135 && Math.abs(a.lon - b.lon) < 0.0021;
+
 export const empty = () => ({ type: "FeatureCollection", features: [] as any[] });
 const pt = (lon: number, lat: number, props: Record<string, unknown> = {}) => ({ type: "Feature", geometry: { type: "Point", coordinates: [lon, lat] }, properties: props });
 
@@ -56,25 +61,35 @@ export function toGeoJSON(data: MapData, pick?: Pick) {
   const lines = empty();
   const stops = empty();
   const vehicles = empty();
+  const labelled: { lat: number; lon: number }[] = [];
   for (const l of data.legs) {
     if (l.shape.length >= 2)
       lines.features.push({ type: "Feature", geometry: { type: "LineString", coordinates: l.shape.map(([lat, lon]) => [lon, lat]) }, properties: { color: modeColor(l.mode), cancelled: l.cancelled ? 1 : 0, line: l.line } });
-    l.stops.forEach((s, i) => stops.features.push(pt(s.lon, s.lat, { name: s.name, end: i === 0 || i === l.stops.length - 1 ? 1 : 0, color: modeColor(l.mode) })));
+    l.stops.forEach((s, i) => {
+      let end = i === 0 || i === l.stops.length - 1 ? 1 : 0;
+      // A change at one place (arrive, then leave from the same or a stop next to it): one label, not two.
+      if (end && labelled.some((q) => near(q, s))) end = 0;
+      if (end) labelled.push(s);
+      stops.features.push(pt(s.lon, s.lat, { name: s.name, end, color: modeColor(l.mode) }));
+    });
     if (l.vehicle) vehicles.features.push(pt(l.vehicle.lon, l.vehicle.lat, { line: l.line, color: modeColor(l.mode) }));
   }
+  const walks = empty();
+  for (const w of data.walks ?? []) if (w.length >= 2) walks.features.push({ type: "Feature", geometry: { type: "LineString", coordinates: w.map(([lat, lon]) => [lon, lat]) }, properties: {} });
   const places = empty();
   data.places.forEach((p) => places.features.push(pt(p.lon, p.lat, { key: p.key, label: p.label })));
   const me = empty();
   if (data.me) me.features.push(pt(data.me.lon, data.me.lat, { acc: Math.min(data.me.acc ?? 0, 500) }));
   const picked = empty();
   if (pick && !pick.place) picked.features.push(pt(pick.lon, pick.lat));
-  return { lines, stops, vehicles, places, me, picked };
+  return { walks, lines, stops, vehicles, places, me, picked };
 }
 
 /** Bounds that show the trip, else the places, else nothing. */
 export function boundsOf(data: MapData): [[number, number], [number, number]] | undefined {
   const pts: [number, number][] = [];
   for (const l of data.legs) for (const [lat, lon] of l.shape) pts.push([lon, lat]);
+  for (const w of data.walks ?? []) for (const [lat, lon] of w) pts.push([lon, lat]);
   if (data.me) pts.push([data.me.lon, data.me.lat]);
   if (!pts.length) for (const p of data.places) pts.push([p.lon, p.lat]);
   if (!pts.length) return undefined;
@@ -86,7 +101,7 @@ export function boundsOf(data: MapData): [[number, number], [number, number]] | 
   ];
 }
 
-export const LAYER_SOURCES = ["lines", "stops", "vehicles", "places", "me", "picked"] as const;
+export const LAYER_SOURCES = ["walks", "lines", "stops", "vehicles", "places", "me", "picked"] as const;
 
 /** Lotse's layers on top of the base map, bottom to top. Each reads the source `lotse-<name>`. */
 export function layerSpecs(o: { dark?: boolean; font?: string; me?: boolean } = {}): any[] {
@@ -94,6 +109,7 @@ export function layerSpecs(o: { dark?: boolean; font?: string; me?: boolean } = 
   const ink = o.dark ? "#f2f2f2" : "#111111";
   const paper = o.dark ? "#111111" : "#ffffff";
   const layers: any[] = [
+    { id: "lotse-walks", type: "line", source: "lotse-walks", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": o.dark ? "#a6a6a6" : "#646464", "line-width": 4, "line-dasharray": [0, 2] } },
     { id: "lotse-lines-casing", type: "line", source: "lotse-lines", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": paper, "line-width": 9 } },
     // Dashes cannot depend on the data in MapLibre Native: cancelled legs get their own layer.
     { id: "lotse-lines", type: "line", source: "lotse-lines", filter: ["!=", ["get", "cancelled"], 1], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": 5 } },

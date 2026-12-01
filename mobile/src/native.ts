@@ -5,14 +5,20 @@ import type { NativeFix } from "../modules/lotse-native/src/LotseNative.types";
 
 export type { NativeFix };
 
+export type LangState = "ok" | "missing_data" | "not_supported" | "no_engine" | "unknown";
+
 export interface VoiceInfo {
   ready: boolean;
-  language: "ok" | "missing_data" | "not_supported" | "no_engine" | "unknown";
+  language: LangState;
+  /** The German voice for stop names (falls back to Russian when missing). */
+  german?: LangState;
   engine?: string | null;
 }
 
 export interface NativeLike {
   speak(text: string, pause: boolean): Promise<boolean>;
+  /** Several pieces in a row, each in its own language (ru / de), under one hold on the audio. */
+  speakParts(parts: { text: string; lang: string }[], pause: boolean): Promise<boolean>;
   stopSpeaking(): void;
   voiceInfo(): Promise<VoiceInfo>;
   openVoiceSettings(): boolean;
@@ -44,6 +50,10 @@ export function memoryNative(): NativeLike & { said: string[]; buzzed: number[][
     running: false,
     async speak(text: string) {
       self.said.push(text);
+      return true;
+    },
+    async speakParts(parts: { text: string; lang: string }[]) {
+      self.said.push(parts.map((p) => p.text).join(" "));
       return true;
     },
     stopSpeaking() {},

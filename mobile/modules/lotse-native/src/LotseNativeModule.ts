@@ -5,8 +5,9 @@ import type { LotseNativeModuleEvents } from "./LotseNative.types";
 declare class LotseNativeModule extends NativeModule<LotseNativeModuleEvents> {
   /** Speak Russian text; music pauses (`pause`) or ducks meanwhile. Resolves false if it could not speak. */
   speak(text: string, pause: boolean): Promise<boolean>;
+  speakParts(parts: { text: string; lang: string }[], pause: boolean): Promise<boolean>;
   stopSpeaking(): void;
-  voiceInfo(): Promise<{ ready: boolean; language: "ok" | "missing_data" | "not_supported" | "no_engine" | "unknown"; engine?: string | null }>;
+  voiceInfo(): Promise<{ ready: boolean; language: "ok" | "missing_data" | "not_supported" | "no_engine" | "unknown"; german?: "ok" | "missing_data" | "not_supported" | "no_engine" | "unknown"; engine?: string | null }>;
   openVoiceSettings(): boolean;
   /** off, on, off, on… in ms */
   vibrate(pattern: number[]): void;

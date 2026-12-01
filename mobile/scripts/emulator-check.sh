@@ -26,6 +26,9 @@ link "lotse://go?from=Leipzig%20Hbf&to=Connewitz%20Kreuz"
 shot 2-routes 20
 link "lotse://settings"
 shot 2b-settings-before-map 6
+# The owner's real case: bus 233 in Eilenburg, then S4 to Leipzig — lines must follow roads and rails.
+link "lotse://go?from=Eilenburg%2C%20Dr.-K%C3%BClz-Ring&to=Leipzig%20Hbf&map=1"
+shot 2c-eilenburg-map 25
 link "lotse://map"
 shot 3-map 25
 fix 51.3402 12.3740; sleep 2; fix 51.3407 12.3750

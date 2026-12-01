@@ -13,7 +13,7 @@ import { Settings } from "./src/ui/Settings";
 
 type Tab = "trip" | "map" | "settings";
 
-/** lotse://map · lotse://settings · lotse://test-voice · lotse://go?to=Messe[&from=Hbf][&start=1] */
+/** lotse://map[?follow=1] · lotse://settings · lotse://test-voice · lotse://go?to=Messe[&from=Hbf][&start=1 | &map=1] */
 async function openLink(url: string | null | undefined, setTab: (t: Tab) => void) {
   if (!url) return;
   const m = /^lotse:\/\/([a-z-]+)\/?(?:\?(.*))?$/i.exec(url);
@@ -39,6 +39,10 @@ async function openLink(url: string | null | undefined, setTab: (t: Tab) => void
     const from = get("from");
     await runSearch(from ? `${from} → ${to}` : to, { fromHere: !from });
     if (get("start") === "1" && engine.search?.plan?.raw_itineraries.length) await startOption(0);
+    else if (get("map") === "1" && engine.search?.plan?.raw_itineraries[0]) {
+      engine.setPreview(engine.search.plan.raw_itineraries[0]);
+      setTab("map");
+    }
   }
 }
 

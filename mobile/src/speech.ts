@@ -6,6 +6,7 @@ import { vehicle } from "../../cloud/src/watch.js";
 import { short } from "../../cloud/src/format.js";
 import { clock } from "../../core/src/time.js";
 import { plain } from "../../desktop/src/trip.js";
+import { sayNumbers } from "./ru.js";
 
 export type Kind = "leave" | "soon" | "alight" | "warn" | "good" | "info";
 
@@ -46,19 +47,12 @@ export function minutesWord(n: number): string {
   return "минут";
 }
 
-export function hoursWord(n: number): string {
-  const w = minutesWord(n);
-  return w === "минуту" ? "час" : w === "минуты" ? "часа" : "часов";
-}
-
-/** Makes a line easy to listen to: no emoji, whole words for units and German abbreviations. */
+/** Tidies a line for listening: no emoji, no arrows, German abbreviations written out. */
 export function speakable(s: string): string {
   return s
     .replace(/\s*→\s*/g, ", в сторону ")
     .replace(/\s*·\s*/g, ", ")
     .replace(EMOJI, "")
-    .replace(/(\d+)\s*мин(?![а-яё])\.?/g, (_m, n) => `${n} ${minutesWord(+n)}`)
-    .replace(/(\d+)\s*ч(?![а-яё])\.?/g, (_m, n) => `${n} ${hoursWord(+n)}`)
     .replace(/\bHbf\b\.?/g, "Hauptbahnhof")
     .replace(/\bBf\b\.?/g, "Bahnhof")
     .replace(/str\.(?=[\s,]|$)/g, "straße")
@@ -68,6 +62,43 @@ export function speakable(s: string): string {
     .replace(/\s{2,}/g, " ")
     .replace(/\s+([.,:;!?])/g, "$1")
     .trim();
+}
+
+export interface Part {
+  text: string;
+  lang: "ru" | "de";
+}
+
+// A German name: Latin words (with umlauts, dots, hyphens, digits inside) joined by spaces, commas or
+// slashes, with at least one lowercase letter — so line numbers like «S4» or «RE 50» stay Russian.
+const LATIN_RUN = /[A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß0-9.\-']*(?:[ ,/]+[A-Za-zÄÖÜäöüß0-9][A-Za-zÄÖÜäöüß0-9.\-']*)*/g;
+
+/**
+ * Splits a sentence for two voices: Russian words (numbers in words, right case) and German
+ * stop names, which a German voice says properly («Dr.-Külz-Ring», «Connewitzer Kreuz»).
+ */
+export function partsFor(text: string): Part[] {
+  const out: Part[] = [];
+  let last = 0;
+  const push = (t: string, lang: Part["lang"]) => {
+    const v = lang === "ru" ? sayNumbers(t) : t;
+    if (!v.trim()) {
+      if (out.length) out[out.length - 1].text += v;
+      return;
+    }
+    const prev = out[out.length - 1];
+    if (prev && prev.lang === lang) prev.text += v;
+    else out.push({ text: v, lang });
+  };
+  for (const m of text.matchAll(LATIN_RUN)) {
+    const word = m[0].replace(/[ ,/]+$/, "");
+    if (!/[a-zäöüß]/.test(word) || word.length < 2) continue;
+    push(text.slice(last, m.index), "ru");
+    push(word, "de");
+    last = m.index! + word.length;
+  }
+  push(text.slice(last), "ru");
+  return out.map((p) => ({ ...p, text: p.text.replace(/\s{2,}/g, " ").trim() })).filter((p) => p.text && /[A-Za-zА-Яа-яЁёÄÖÜäöüß0-9]/.test(p.text));
 }
 
 const end = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`);

@@ -17,13 +17,21 @@ import java.util.Locale
  * The voice goes where the music goes (headphones, car), as navigation apps do.
  */
 object Voice {
-  private class Pending(val text: String, val pause: Boolean, val done: (Boolean) -> Unit)
+  /** One piece of a sentence and its language: "ru" or "de" (German stop names). */
+  class Piece(val text: String, val lang: String)
+
+  private class Pending(val parts: List<Piece>, val pause: Boolean, val done: (Boolean) -> Unit)
+
+  private val NOOP: (Boolean) -> Unit = {}
+  private val RU: Locale = Locale.forLanguageTag("ru-RU")
+  private val DE: Locale = Locale.forLanguageTag("de-DE")
 
   private val main = Handler(Looper.getMainLooper())
   private var tts: TextToSpeech? = null
   private var ready = false
   private var failed = false
   private var language = "unknown"
+  private var german = "unknown"
   private val queue = ArrayList<Pending>()
   private val waiting = ArrayList<() -> Unit>()
   private val callbacks = HashMap<String, (Boolean) -> Unit>()
@@ -58,14 +66,11 @@ object Voice {
       flush(false)
       return
     }
-    language =
-      when (t.setLanguage(Locale.forLanguageTag("ru-RU"))) {
-        TextToSpeech.LANG_MISSING_DATA -> "missing_data"
-        TextToSpeech.LANG_NOT_SUPPORTED -> "not_supported"
-        else -> "ok"
-      }
+    german = state(t.isLanguageAvailable(DE))
+    language = state(t.setLanguage(RU))
     t.setAudioAttributes(attrs)
-    t.setSpeechRate(1.0f)
+    // A touch slower than default: announcements are heard on the move, often over noise.
+    t.setSpeechRate(0.95f)
     t.setOnUtteranceProgressListener(
       object : UtteranceProgressListener() {
         override fun onStart(utteranceId: String?) {}
@@ -92,10 +97,17 @@ object Voice {
     flush(true)
   }
 
+  private fun state(code: Int): String =
+    when (code) {
+      TextToSpeech.LANG_MISSING_DATA -> "missing_data"
+      TextToSpeech.LANG_NOT_SUPPORTED -> "not_supported"
+      else -> if (code >= TextToSpeech.LANG_AVAILABLE) "ok" else "unknown"
+    }
+
   private fun flush(ok: Boolean) {
     val q = ArrayList(queue)
     queue.clear()
-    for (p in q) if (ok) speakNow(p.text, p.pause, p.done) else p.done(false)
+    for (p in q) if (ok) speakNow(p.parts, p.pause, p.done) else p.done(false)
     val w = ArrayList(waiting)
     waiting.clear()
     for (cb in w) cb()
@@ -103,32 +115,58 @@ object Voice {
 
   /** Says `text`; `done(true)` once it has been said, `done(false)` if it could not be (a phone call, no voice). */
   fun speak(ctx: Context, text: String, pause: Boolean, done: (Boolean) -> Unit) {
+    speakParts(ctx, listOf(Piece(text, "ru")), pause, done)
+  }
+
+  /** Says the pieces one after another, each in its language, under one hold on the audio. */
+  fun speakParts(ctx: Context, parts: List<Piece>, pause: Boolean, done: (Boolean) -> Unit) {
     main.post {
       if (tts == null || failed) initOnMain(ctx.applicationContext)
-      if (ready) speakNow(text, pause, done) else queue.add(Pending(text, pause, done))
+      if (ready) speakNow(parts, pause, done) else queue.add(Pending(parts, pause, done))
     }
   }
 
-  private fun speakNow(text: String, pause: Boolean, done: (Boolean) -> Unit) {
+  private fun speakNow(parts: List<Piece>, pause: Boolean, done: (Boolean) -> Unit) {
     val t = tts
     val ctx = app
-    if (t == null || ctx == null || language == "missing_data" || language == "not_supported") {
+    val pieces = parts.filter { it.text.isNotBlank() }
+    if (t == null || ctx == null || pieces.isEmpty() || language == "missing_data" || language == "not_supported") {
       done(false)
       return
     }
+    val fresh = !(focus != null && held)
     if (!takeFocus(ctx, pause)) {
       // A phone call or another app holds the audio: stay quiet, the vibration and notification still come.
       done(false)
       return
     }
-    counter += 1
-    val id = "lotse-$counter"
-    callbacks[id] = done
+    // Let the music fade out before the first word.
+    if (fresh) {
+      counter += 1
+      val id = "lotse-$counter"
+      callbacks[id] = NOOP
+      t.playSilentUtterance(350, TextToSpeech.QUEUE_ADD, id)
+    }
     val params = Bundle()
     params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
-    if (t.speak(text, TextToSpeech.QUEUE_ADD, params, id) != TextToSpeech.SUCCESS) {
-      callbacks.remove(id)
-      releaseSoon()
+    var ok = true
+    var lastId = ""
+    pieces.forEachIndexed { i, p ->
+      t.setLanguage(if (p.lang == "de" && german == "ok") DE else RU)
+      counter += 1
+      val id = "lotse-$counter"
+      lastId = id
+      callbacks[id] = if (i == pieces.size - 1) done else NOOP
+      if (t.speak(p.text, TextToSpeech.QUEUE_ADD, params, id) != TextToSpeech.SUCCESS) {
+        callbacks.remove(id)
+        ok = false
+      }
+    }
+    t.setLanguage(RU)
+    if (!ok) {
+      // Answer once: the last piece's own callback no longer reports.
+      if (callbacks[lastId] === done) callbacks[lastId] = NOOP
+      if (callbacks.isEmpty()) releaseSoon()
       done(false)
     }
   }
@@ -189,7 +227,7 @@ object Voice {
     main.post {
       if (tts == null || failed) initOnMain(ctx.applicationContext)
       val answer = {
-        cb(mapOf("ready" to (ready && language == "ok"), "language" to language, "engine" to tts?.defaultEngine))
+        cb(mapOf("ready" to (ready && language == "ok"), "language" to language, "german" to german, "engine" to tts?.defaultEngine))
       }
       if (ready || failed) answer() else waiting.add(answer)
     }
