@@ -46,10 +46,14 @@ Claude writes all code. Talk to the owner in Russian, plain words, short answers
   alarms for watching, patrols and delay sampling; SQLite table `obs`). Reuses `core/src`.
   `npm test`; local end-to-end: `cloud/test/e2e/README.md`.
 - `desktop/` — Lotse Desktop (stage 1): a Claude artifact installed as a desktop app
-  (https://claude.ai/artifact/UjgFXsVy1hdq8SCmVKH1aF, slug e09c2bd2-14e8-40ed-94e1-718eb0158828).
-  Talks to Lotse Core through the `mcp` capability as `host:Lotse` (needs Core ≥ 0.3.0); reuses
+  (https://claude.ai/artifact/NuSdC2EUqe8jAUf2s7Kzap, slug b1626115-3496-4d23-8010-bc184d725d5d).
+  Talks to Lotse Core through the `mcp` capability as `host:Lotse` (needs Core ≥ 0.3.0, map ≥ 0.4.0); reuses
   `cloud/src/watch.ts`, `format.ts`, `commands.ts`. `npm test`, `npm run build` → publish
-  `dist/index.html` + `dist/app.js` with publish_files (patch); `npx tsx scripts/ui-check.ts` for screenshots.
+  `dist/index.html` + `dist/app.js` + `dist/maplibre-gl.css` with publish_files (patch); `npx tsx scripts/ui-check.ts`.
+  A cloud session cannot add host tools to an existing artifact (only a local session can): adding a
+  Core tool to the app means a new artifact (done once on 1.12.2026: old e09c2bd2… now a «moved» page).
+  Declared tools: plan_trip, trip_status, departures, station_board, elevators, find_place,
+  lotse_about, map_fetch, reverse_geocode.
   Capabilities: mcp (host:Lotse), db (owner-only), sample, tts, dictation, desktop. Docs: `docs/DESKTOP.md`.
 - `.github/workflows/cloud.yml` deploys on push to main (needs GitHub secrets
   `CLOUDFLARE_API_TOKEN`, `TELEGRAM_BOT_TOKEN`, `DB_CLIENT_ID`, `DB_API_KEY`).
