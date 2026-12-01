@@ -1,0 +1,84 @@
+// The two answers every Lotse app needs — a route and the live state of one vehicle — without the
+// MCP layer, so Lotse Core (tools.ts) and the phone app (mobile/) build them the same way.
+
+import type { Config } from "./config.js";
+import { resolvePlace } from "./places.js";
+import { clock, delayMinutes, parseUserTime } from "./time.js";
+import { lineName, mapItinerary, type MotisItinerary, type MotisLeg, type Transitous } from "./transitous.js";
+import { describeFilter, modesFor, type Category } from "./modes.js";
+
+export interface PlanArgs {
+  from: string;
+  to: string;
+  time?: string;
+  arrive_by?: boolean;
+  walking_speed_kmh?: number;
+  transfer_buffer_min?: number;
+  step_free?: boolean;
+  max_results?: number;
+  only?: Category[];
+  except?: Category[];
+  /** Add the MOTIS itineraries themselves (for watching a trip and drawing it). */
+  raw?: boolean;
+}
+
+/** MOTIS itinerary for the apps: the line geometry stays (the map draws it), walking steps go. */
+export function slimItinerary(it: MotisItinerary): MotisItinerary {
+  return { ...it, legs: it.legs.map(({ steps: _s, ...l }: MotisLeg & { steps?: unknown }) => l) };
+}
+
+export async function planTrip(tr: Transitous, cfg: Config, a: PlanArgs, now: Date = new Date()) {
+  const [from, to] = await Promise.all([resolvePlace(tr, a.from), resolvePlace(tr, a.to)]);
+  const time = parseUserTime(a.time, now);
+  const res = await tr.plan({
+    from: from.routerValue,
+    to: to.routerValue,
+    time,
+    arriveBy: a.arrive_by,
+    walkingSpeedKmh: a.walking_speed_kmh ?? cfg.walkingSpeedKmh,
+    transferBufferMin: a.transfer_buffer_min ?? cfg.transferBufferMin,
+    stepFree: a.step_free,
+    maxResults: a.max_results ?? 3,
+    modes: modesFor(a.only, a.except),
+  });
+  const options = res.itineraries.map((it) => mapItinerary(it, now));
+  const walkOnly = (res.direct ?? []).find((d) => d.legs.every((l) => l.mode === "WALK"));
+  return {
+    from: { understood_as: from.label, alternatives: from.alternatives, lat: from.lat, lon: from.lon },
+    to: { understood_as: to.label, alternatives: to.alternatives, lat: to.lat, lon: to.lon },
+    searched_for: time ? `${a.arrive_by ? "прибытие к" : "отправление с"} ${clock(time.toISOString())}` : "сейчас",
+    transport_filter: describeFilter(a.only, a.except),
+    walking_speed_kmh: a.walking_speed_kmh ?? cfg.walkingSpeedKmh,
+    walk_only_min: walkOnly ? Math.round(walkOnly.duration / 60) : undefined,
+    options,
+    note: options.length
+      ? undefined
+      : a.only?.length || a.except?.length
+        ? "Маршрутов с таким транспортом нет. Попробуйте без фильтра или с другим видом транспорта."
+        : "Маршрутов не найдено. Попробуйте другое время или уточните места.",
+    raw_itineraries: a.raw ? res.itineraries.map(slimItinerary) : undefined,
+  };
+}
+
+export async function tripStatus(tr: Transitous, tripId: string, now: Date = new Date()) {
+  const trip = await tr.trip(tripId);
+  const leg = trip.legs.find((l) => l.mode !== "WALK");
+  if (!leg) throw new Error("Рейс не найден или уже закончился.");
+  const stops = [leg.from, ...(leg.intermediateStops ?? []), leg.to].map((p) => ({
+    name: p.name,
+    arrival: p.arrival ? clock(p.arrival) : undefined,
+    departure: p.departure ? clock(p.departure) : undefined,
+    delay_min: delayMinutes(p.departure ?? p.arrival, p.scheduledDeparture ?? p.scheduledArrival),
+    platform: p.track ?? p.scheduledTrack,
+    cancelled: p.cancelled || undefined,
+  }));
+  return {
+    line: lineName(leg),
+    headsign: leg.headsign,
+    realtime: leg.realTime,
+    cancelled: leg.cancelled || undefined,
+    stops,
+    checked_at: clock(now.toISOString()),
+    raw_trip: slimItinerary(trip),
+  };
+}

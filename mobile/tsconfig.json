@@ -1,0 +1,9 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": ["App.tsx", "index.ts", "src", "test", "modules/lotse-native/index.ts", "modules/lotse-native/src"]
+}

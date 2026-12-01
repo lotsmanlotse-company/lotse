@@ -1,12 +1,19 @@
-// One trip on the computer: the same watch logic as the Telegram bot (cloud/src/watch.ts),
-// fed by Lotse Core once a minute. Pure functions plus one async refresh — easy to test.
+// One watched trip: the same watch logic as the Telegram bot (cloud/src/watch.ts), fed once a
+// minute by Lotse Core (computer) or by Transitous directly (phone app). Pure functions plus one
+// async refresh — easy to test.
 
 import { activeLegs, applyTrip, createWatch, evaluate, isOver, LEAD_MS, type Alert, type Watch } from "../../cloud/src/watch.js";
 import { formatPlanB, icon, short } from "../../cloud/src/format.js";
 import { esc } from "../../cloud/src/telegram.js";
 import { clock } from "../../core/src/time.js";
 import type { MotisItinerary } from "../../core/src/transitous.js";
-import type { Lotse, PlanInput } from "./lotse.js";
+import type { PlanInput, PlanResult, TripStatus } from "./lotse.js";
+
+/** Where live data comes from: Lotse Core on the computer, Transitous directly on the phone. */
+export interface TripData {
+  trip(tripId: string): Promise<TripStatus>;
+  plan(p: PlanInput): Promise<PlanResult & { raw_itineraries: MotisItinerary[] }>;
+}
 
 const MIN = 60_000;
 
@@ -87,7 +94,7 @@ export function due(t: Trip, now: number): boolean {
 }
 
 /** Fresh live times for every leg still ahead. Keeps old data (marked stale) if a call fails. */
-export async function refresh(t: Trip, lotse: Lotse, now: number): Promise<void> {
+export async function refresh(t: Trip, lotse: TripData, now: number): Promise<void> {
   let failed: string | undefined;
   for (const i of activeLegs(t.watch, now)) {
     try {
@@ -122,7 +129,7 @@ export function alerts(t: Trip, now: number, notifyLeadMin: number): Alert[] {
 }
 
 /** Finds a way on from the stop where the plan broke, worded like the bot's «План Б». */
-export async function findPlanB(t: Trip, req: NonNullable<Alert["planB"]>, lotse: Lotse, opts: Omit<PlanInput, "from" | "to" | "time">, now: number): Promise<PlanBOffer | undefined> {
+export async function findPlanB(t: Trip, req: NonNullable<Alert["planB"]>, lotse: TripData, opts: Omit<PlanInput, "from" | "to" | "time">, now: number): Promise<PlanBOffer | undefined> {
   const res = await lotse.plan({ ...opts, from: req.fromStopId || req.fromName, to: t.meta.toValue, time: req.at });
   const at = new Date(req.at).getTime();
   const its = res.raw_itineraries;

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status bar icon: the Lotse «L» under a timetable rule (white on transparent, as Android wants). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <path android:fillColor="#FFFFFFFF" android:pathData="M4,3h16v2.2H4z" />
+  <path android:fillColor="#FFFFFFFF" android:pathData="M6.5,7.5h4v9.3h7v3.7h-11z" />
+</vector>

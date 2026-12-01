@@ -1,0 +1,119 @@
+name: mobile
+
+# Lotse for Android: tests, the APK (free, on GitHub's machines), and a check on an Android
+# emulator. The phone APK, screenshots and logs go to the `mobile-ci` branch (one commit,
+# replaced every run) so they can be fetched with plain git.
+
+on:
+  push:
+    branches: [main]
+    paths: ["mobile/**", "core/src/**", "cloud/src/**", "cloud/app/mapdata.ts", "desktop/src/**", ".github/workflows/mobile.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mobile
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - name: Tests and types
+        run: |
+          npm test 2>&1 | tee test.log; test ${PIPESTATUS[0]} -eq 0
+          npx tsc --noEmit 2>&1 | tee -a test.log; test ${PIPESTATUS[0]} -eq 0
+      - name: Generate the Android project
+        run: npx expo prebuild --platform android --no-install 2>&1 | tee prebuild.log; test ${PIPESTATUS[0]} -eq 0
+      - name: Build the APK
+        working-directory: mobile/android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64 2>&1 | tee ../build.log; test ${PIPESTATUS[0]} -eq 0
+      - name: Collect
+        if: always()
+        run: |
+          mkdir -p ../out
+          cp *.log ../out/ 2>/dev/null || true
+          if [ -f build.log ]; then grep -n -E "^e: |error:|FAILURE|What went wrong" -A3 build.log | head -150 > ../out/build-errors.txt || true; fi
+          V=$(node -p "require('./package.json').version")
+          for f in android/app/build/outputs/apk/release/*.apk; do echo "$f"; done
+          cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk ../out/lotse-$V.apk 2>/dev/null || true
+          cp android/app/build/outputs/apk/release/app-x86_64-release.apk ../out/lotse-x86_64.apk 2>/dev/null || true
+          ls -la ../out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lotse-android
+          path: out/
+          retention-days: 14
+      - name: Publish the failure log to the mobile-ci branch
+        if: failure()
+        working-directory: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "BUILD FAILED ${GITHUB_SHA}" > COMMIT
+          git init -q
+          git checkout -q -b mobile-ci
+          git add -A
+          git -c user.name="lotse-ci" -c user.email="ci@users.noreply.github.com" commit -qm "mobile CI failed for ${GITHUB_SHA}"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" mobile-ci
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: lotse-android
+          path: out
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run on an Android 14 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash mobile/scripts/emulator-check.sh out/lotse-x86_64.apk ci-results
+      - name: Publish results to the mobile-ci branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p ci-results
+          cp out/*.apk ci-results/ 2>/dev/null || true
+          rm -f ci-results/lotse-x86_64.apk
+          cp out/*.log out/build-errors.txt ci-results/ 2>/dev/null || true
+          echo "${GITHUB_SHA}" > ci-results/COMMIT
+          cd ci-results
+          git init -q
+          git checkout -q -b mobile-ci
+          git add -A
+          git -c user.name="lotse-ci" -c user.email="ci@users.noreply.github.com" commit -qm "mobile CI for ${GITHUB_SHA}"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" mobile-ci

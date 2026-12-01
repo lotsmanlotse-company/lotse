@@ -2,14 +2,15 @@
 // so Claude can say "по данным …, обновлено …" and never has to invent a time or a platform.
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { planTrip, tripStatus } from "./api.js";
 import { z } from "zod";
 import { REPO_URL, VERSION, type Config } from "./config.js";
 import { DB_ATTRIBUTION, fetchDepartureBoard, fetchFacilities, fetchStationFacilities, mapBoard, mapFacilities, MissingKeysError, requireDbKeys } from "./db.js";
 import { HttpError } from "./http.js";
 import { resolvePlace } from "./places.js";
-import { clock, delayMinutes, parseUserTime } from "./time.js";
+import { clock, parseUserTime } from "./time.js";
 import { fetchMapResource } from "./map.js";
-import { describeMatch, lineName, mapItinerary, mapStopTime, Transitous, TRANSITOUS_ATTRIBUTION, type MotisItinerary, type MotisLeg } from "./transitous.js";
+import { describeMatch, mapStopTime, Transitous, TRANSITOUS_ATTRIBUTION } from "./transitous.js";
 import { CATEGORY_ORDER, describeFilter, modesFor, type Category } from "./modes.js";
 
 export const INSTRUCTIONS = `Lotse — помощник по общественному транспорту в Германии (пилот: Лейпциг).
@@ -28,11 +29,6 @@ type Json = Record<string, unknown>;
 function ok(data: Json, source: string) {
   const payload = { ...data, source, fetched_at: clock(new Date().toISOString()) };
   return { content: [{ type: "text" as const, text: JSON.stringify(payload, null, 1) }] };
-}
-
-/** MOTIS itinerary for the desktop app: the line geometry stays (the map draws it), walking steps go. */
-function slimItinerary(it: MotisItinerary): MotisItinerary {
-  return { ...it, legs: it.legs.map(({ steps: _s, ...l }: MotisLeg & { steps?: unknown }) => l) };
 }
 
 function fail(err: unknown) {
@@ -107,40 +103,7 @@ export function createServer(cfg: Config): McpServer {
     },
     async (a) => {
       try {
-        const [from, to] = await Promise.all([resolvePlace(tr, a.from), resolvePlace(tr, a.to)]);
-        const time = parseUserTime(a.time);
-        const res = await tr.plan({
-          from: from.routerValue,
-          to: to.routerValue,
-          time,
-          arriveBy: a.arrive_by,
-          walkingSpeedKmh: a.walking_speed_kmh ?? cfg.walkingSpeedKmh,
-          transferBufferMin: a.transfer_buffer_min ?? cfg.transferBufferMin,
-          stepFree: a.step_free,
-          maxResults: a.max_results ?? 3,
-          modes: modesFor(a.only, a.except),
-        });
-        const now = new Date();
-        const options = res.itineraries.map((it) => mapItinerary(it, now));
-        const walkOnly = (res.direct ?? []).find((d) => d.legs.every((l) => l.mode === "WALK"));
-        return ok(
-          {
-            from: { understood_as: from.label, alternatives: from.alternatives, lat: from.lat, lon: from.lon },
-            to: { understood_as: to.label, alternatives: to.alternatives, lat: to.lat, lon: to.lon },
-            searched_for: time ? `${a.arrive_by ? "прибытие к" : "отправление с"} ${clock(time.toISOString())}` : "сейчас",
-            transport_filter: describeFilter(a.only, a.except),
-            walking_speed_kmh: a.walking_speed_kmh ?? cfg.walkingSpeedKmh,
-            walk_only_min: walkOnly ? Math.round(walkOnly.duration / 60) : undefined,
-            options,
-            note: options.length
-              ? undefined
-              : a.only?.length || a.except?.length
-                ? "Маршрутов с таким транспортом нет. Попробуйте без фильтра или с другим видом транспорта."
-                : "Маршрутов не найдено. Попробуйте другое время или уточните места.",
-            raw_itineraries: a.raw ? res.itineraries.map(slimItinerary) : undefined,
-          },
-          TRANSITOUS_ATTRIBUTION,
-        );
+        return ok(await planTrip(tr, cfg, a), TRANSITOUS_ATTRIBUTION);
       } catch (e) {
         return fail(e);
       }
@@ -158,30 +121,7 @@ export function createServer(cfg: Config): McpServer {
     },
     async ({ trip_id }) => {
       try {
-        const trip = await tr.trip(trip_id);
-        const leg = trip.legs.find((l) => l.mode !== "WALK");
-        if (!leg) return fail(new Error("Рейс не найден или уже закончился."));
-        const now = new Date();
-        const stops = [leg.from, ...(leg.intermediateStops ?? []), leg.to].map((p) => ({
-          name: p.name,
-          arrival: p.arrival ? clock(p.arrival) : undefined,
-          departure: p.departure ? clock(p.departure) : undefined,
-          delay_min: delayMinutes(p.departure ?? p.arrival, p.scheduledDeparture ?? p.scheduledArrival),
-          platform: p.track ?? p.scheduledTrack,
-          cancelled: p.cancelled || undefined,
-        }));
-        return ok(
-          {
-            line: lineName(leg),
-            headsign: leg.headsign,
-            realtime: leg.realTime,
-            cancelled: leg.cancelled || undefined,
-            stops,
-            checked_at: clock(now.toISOString()),
-            raw_trip: slimItinerary(trip),
-          },
-          TRANSITOUS_ATTRIBUTION,
-        );
+        return ok(await tripStatus(tr, trip_id), TRANSITOUS_ATTRIBUTION);
       } catch (e) {
         return fail(e);
       }
