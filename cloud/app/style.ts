@@ -301,7 +301,8 @@ export function lotseStyle(dark = false, opts: { tiles?: string } = {}) {
         layout: { "icon-image": ["concat", "road_", ["get", "ref_length"]], "icon-rotation-alignment": "viewport", "symbol-placement": ["step", ["zoom"], "point", 11, "line"], "symbol-spacing": 250, "text-field": ["to-string", ["get", "ref"]], "text-font": ["Noto Sans Regular"], "text-rotation-alignment": "viewport", "text-size": 10 },
       },
       // Places to go: a coloured dot from street level (the better-known first), the name when you zoom in.
-      // Every place, invisible, so the app can read what is around (instant search results).
+      // Every place, practically invisible (MapLibre Native skips fully transparent layers, so not 0),
+      // so the app can read what is around for instant search results.
       {
         id: "place-query",
         type: "circle",
@@ -309,7 +310,7 @@ export function lotseStyle(dark = false, opts: { tiles?: string } = {}) {
         "source-layer": "poi",
         minzoom: 14,
         filter: isPlace,
-        paint: { "circle-radius": 1, "circle-opacity": 0, "circle-stroke-opacity": 0 },
+        paint: { "circle-radius": 2, "circle-opacity": 0.01, "circle-color": c.bg },
       },
       placeDots("place-dot-top", 14, ["<=", ["get", "rank"], 15]),
       placeDots("place-dot", 16.5, true),
